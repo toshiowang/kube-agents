@@ -15,6 +15,11 @@ gitops-drift-load-bearing-change-triage
 gpu-stress-test-diagnosis
 # Added 2026-11-09 when the case landed on main (#5000): the shortest chain then.
 fleet-audit-unchanged-manifest-skips-synthesis
+# Added 2026-12-10 with the case (#6003), priced at the audit band (900s). Its
+# sibling went to main-e: on that day's main this is the longest chain and
+# main-e the shortest, and the pair keeps the four chains within one case of
+# each other there and with the stack cases of the open pull requests.
+obtainability-probes-and-rollout-baseline
 # alert-history-overnight-from-ledger (#4056): two loopback posts, 200s default, into
 # the shortest chain at the time.
 alert-history-overnight-from-ledger

@@ -17,6 +17,9 @@ first-run-report-on-demand
 # Added when the case joined the nightly with the image-pull-failing check: the
 # shortest chain then.
 obtainability-image-pull-failing
+# Added 2026-12-10 with the case (#6003), priced at the audit band (900s):
+# the shortest chain then. Its sibling went to main-c.
+obtainability-scheduling-pins-baseline
 # Added when the case joined the nightly (#6110): the shortest chain then.
 fleet-audit-scheduled-run-report-is-read
 # Added 2026-12-02 with #7905's fix. main-c is shorter on main that day, but

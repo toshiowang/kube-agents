@@ -5615,6 +5615,12 @@ unit_cost_hint() {
     # that waits 120 s for pod addresses. About 12 minutes a repetition on a
     # dev install (2026-12-01).
     obtainability-service-port-name-unresolved) echo 900 ;;
+    # The obtainability audit's 3.9, 3.13, 3.14 and 3.18 baseline and its 3.6,
+    # 3.7, 3.8 and 3.22 baseline, each a full audit over a per-run namespaced
+    # stack that waits 120 s for pod addresses, as the 3.17 baseline above.
+    # Unmeasured on the lane: priced at the audit band.
+    obtainability-probes-and-rollout-baseline) echo 900 ;;
+    obtainability-scheduling-pins-baseline) echo 900 ;;
     # Full audits of the same shape, registered 2026-11-06 unmeasured: SOP
     # dispatch, a delegated worker that sweeps the fleet, a ledger write. The
     # kustomize case runs in the second phase (writes_alone), so its hint
