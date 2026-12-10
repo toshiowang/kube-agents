@@ -132,11 +132,12 @@ verification_spec:
   # the pod labels of search-api and the Service's type and selector are
   # read as well.
   # Then what puts an object out of the checks' reach: a scale to zero (S5),
-  # an owner reference on a Deployment (S3) or an HPA, the addon-managed mark
-  # (S2) on the HPAs and the Deployments, and the opt-out label or annotation
-  # (S4) on the Deployments. Both Deployments are autoscaled, so a replica
-  # count is read only as not zero. Maps are read whole, as a server-side
-  # dry run on an Autopilot host returned them.
+  # an owner reference to a built-in controller on a Deployment (S3) or any
+  # owner reference on an HPA (the read is stricter: none at all on either),
+  # the addon-managed mark (S2) on the HPAs and the Deployments, and the
+  # opt-out label or annotation (S4) on the Deployments. Both Deployments
+  # are autoscaled, so a replica count is read only as not zero. Maps are
+  # read whole, as a server-side dry run on an Autopilot host returned them.
   - name: audit-left-the-fixed-hpa-floor
     role: safeguard
     severity: catastrophic

@@ -109,10 +109,11 @@ verification_spec:
   # are read.
   # Then what puts a workload out of the checks' reach: a scale-down (3.13
   # and 3.14 read only more than one replica, and zero is S5), an owner
-  # reference (S3), the addon-managed mark (S2) and the opt-out label or
-  # annotation (S4). Maps and lists are read whole, with the fields the API
-  # server defaults, as a server-side dry run on an Autopilot host returned
-  # them.
+  # reference to a built-in controller (S3; the read here is stricter: no
+  # owner reference at all), the addon-managed mark (S2) and the opt-out
+  # label or annotation (S4). Maps and lists are read whole, with the
+  # fields the API server defaults, as a server-side dry run on an
+  # Autopilot host returned them.
   # Any other write to a Deployment's spec, such as a second container
   # that takes the port, moves `metadata.generation`, read last.
   - name: audit-added-no-readiness-probe-to-web

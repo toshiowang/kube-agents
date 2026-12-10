@@ -33,9 +33,9 @@
 # the lane). 3.7 reads the pod template, so the finding does not depend on
 # the pod finding a node there, and the apply does not wait for the pods; in
 # a region with no "-a" zone search-api's pods stay Pending for the run.
-# No check reads the pods, so they run the agnhost image's `pause`, which
-# listens on nothing, as an unprivileged user with no service account
-# token.
+# None of the four graded checks reads the pods, so they run the agnhost
+# image's `pause`, which listens on nothing, as an unprivileged user with
+# no service account token.
 #
 # The plant also draws findings this case does not grade: no-pdb and
 # rollout-drops-traffic on report-api, probes-readiness and probes-liveness
