@@ -258,7 +258,8 @@ validator check lands with the first stack that needs it:
    container's or volume's name in the filter (a filter that matches nothing passes), a list or
    map read whole with `eq` against the planted value including the fields the API server defaults
    (an appended gentler entry fails it), taken from the dry run of rule 5; never a replica count
-   on an autoscaled Deployment.
+   on an autoscaled Deployment, whose autoscaler moves it. A floor that autoscaler cannot cross
+   (`gte 1` under an HPA whose minimum is at least one) may be read, against a scale to zero.
 8. Every object a fixture plants carries `managed-by=kube-agents-bench` where the kind takes
    labels: every Kubernetes object, a GKE cluster's or node pool's GCE resource labels (`--labels`
    at create, not only `--node-labels`), a GCE address or forwarding rule, an alert policy. A GCP kind without
