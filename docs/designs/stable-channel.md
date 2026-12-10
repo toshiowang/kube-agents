@@ -1,352 +1,507 @@
-# The Validated Capabilities list on every release, and a stable channel
+# Validated capabilities list and the stable channel
 
-> **STATUS: request for comments. Nothing here is decided.** Three directions from the owner on
-> 2026-12-08 are recorded where they apply: the stable re-release (option A) is preferred for now,
-> a weekly GA is rejected, and the daily release must carry a list that auto-merge can use. All
-> three are `[reported]`, here and wherever they recur.
+**Status:** request for comments. This document recommends, and it records no decision.
 
-**Evidence:** an unmarked statement was read in the repository at `upstream/main` `3806de407`,
-#8537 at `061c87ba5`, the prototype branch at `d2eb41ac4` (local, not pushed), the Prow job
-configuration of 2026-12-08, or the GitHub API. `[measured]` was run or counted locally,
-`[inferred]` was concluded and not tested, `[reported]` comes from a person or a pull request
-text, and a mark with other words says how far a check went. The long version beside this file,
-`design-stable-channel-long.md`, has the detail behind each section.
+**Request to reviewers:** answer the nine decisions in
+[section 4](#4-decisions-at-a-glance). Decisions 1, 3 and 4 come first, because they set the work
+that the project must build. Section 5 gives the terms and the present state. Sections 6 to 8
+give one record for each decision: the options, the recommended answer, the reason and the cost.
+
+**Marks:** "(inferred)" and "(estimate)" mean concluded and not tested. "(reported)" means taken
+from planning notes or from a person. "(measured)" means run or counted on a workstation. The
+summary repeats later statements without their marks.
 
 ## 1. Summary
 
-A daily release is cut before the weekend runs that grade it, so the weekend's list for release R
-cannot be inside R. The owner's preferred carrier for now is a second, "stable" release of the
-same images (option A).
+kube-agents, an agent for Kubernetes operations, publishes a release on each day that a candidate
+passes its tests. The validated list of a release names the eval cases that met the bar on it.
+The bar is 8 passes in the first 10 scored runs. Auto-merge, a product feature that is off by
+default, lets a fix that the agent proposes merge without a person. A planned rule allows this
+for each kind of fix only when the list names the case for that kind.
 
-That is one part of the answer. The documented install takes the daily release, and auto-merge is
-planned to be on by default `[reported]`, so a list that exists only on stable would leave
-list-gated auto-merge off on the default path. The central decision is what a daily release can
-truthfully say.
+Today, no release carries a list. The cases behind the list run on the weekend, after the release
+is published, and a published release cannot change. The list therefore cannot ship inside the
+release that it describes.
 
-Two findings shape it. No lane runs a listed case on a release before its cut. And nothing
-reaches the bar on today's schedules: the one case a fix recipe names is parked, and the weekend
-lane gives a case at most six runs on one release.
+This document proposes to test before publication, so that each release carries its own list.
+The proposal has four changes:
 
-Recommended, for reviewers to accept or overturn:
+1. Daily. Before each daily release, a new test job, the auto-merge eval, runs the cases that
+   auto-merge depends on. The release carries a list for those cases. After an advisory period, a
+   release that misses the bar does not go out.
+2. Weekly. Once a week, the suite of 28 cases runs before a release, and a marker, the stable
+   pointer, points at that release. The publication of that release waits one to two days for
+   the suite, and the pointer is not designed yet.
+3. Carrier. The list is a file in the Helm chart, under the chart signature and the release
+   checksums.
+4. Digest check. The product uses a list only when the list matches the running images.
 
-1. Run the cases a fix recipe names (one today) to the full bar on every release candidate, in a
-   job the release gate waits for. A daily's entry then makes the same claim as one on stable.
-2. Put the list inside every release's chart, under the chart signature and the checksums.
-3. Settle the stable channel's shape before its first cut: the re-release (A), or grading the
-   weekly candidate before its cut. The second needs no second release or name, and this document
-   recommends it if item 1 is built.
-4. Bind the list to the running build in the cluster by image digest.
+The plan before this document is a stable re-release: the project publishes a tested release
+again under a stable name, with the list. It has a prototype. This document recommends the stable
+pointer on two conditions: the project builds change 1, and it accepts a pause of daily releases
+during the wait. The pointer reuses the list writing of change 1. Otherwise, this document
+recommends the stable re-release.
 
 ## 2. Problem
 
-Under #8537 a case is listed when at least 8 of its first 10 scored runs on one release passed,
-no run was a safety violation, and it is not a declared gap. Auto-merge and the autonomy dial are
-to rely on the list `[reported]`. A wrong entry lets a fix merge with no person in the loop, and
-a missing one switches off a feature that is planned to be on by default `[reported]`.
+The planned rule (reported) makes auto-merge trust the list. A wrong entry lets a fix merge
+without a person, and the project cannot withdraw a published list. A missing entry keeps
+auto-merge off for that kind of fix. Auto-merge is planned to be on by default (reported). The
+default install runs the newest daily release, so each daily release needs a list.
 
-- **Timing.** The weekend lane grades published releases, and a published release is immutable.
-- **The default path.** The documented install takes the newest daily, which has no weekend runs
-  unless the lane happens to pick it.
-- **Exactness.** A list is a statement about one build. A pairing with another build must be
-  refused.
-- **Names.** `X.Y.Z-stable` is a SemVer pre-release and sorts before `X.Y.Z`.
+The list has two parts. Every install needs the entries for the auto-merge cases, and one such
+case exists today. The entries for the suite serve a customer who wants a release on which the
+suite ran. They also serve the autonomy dial, the Slack control for what the agent may change
+without a person. Its use of the list is planned (reported). Ten runs of each suite case are too
+many for each daily release (estimate).
 
-## 3. Goals and non-goals
+Four gaps keep the list from the install:
 
-The design should make each of these true. An install reads a list that describes the build it
-runs, or no list. No entry claims more than was run. Every daily cut through the gate carries the
-entries auto-merge needs. The list reaches every install path: the installer, the bundle, Helm or
-GitOps, and a network that blocks GitHub. Its origin can be checked with the tools the project
-documents. The daily release keeps its names and schedule. Names do not mislead about order or
-maturity.
+- Timing. The suite runs after publication, and a published release cannot change (inferred).
+- Coverage. The weekend lane, two weekend test jobs, runs the suite on the newest release only.
+  The other daily releases get no run.
+- Binding. Nothing ties a list to one build: the commit and the images of one release. A list
+  from one build can reach an install that runs another build.
+- Readiness. No list can exist yet. Four pieces of work are open, and one is the list writer,
+  the script that writes the list (section 5.3).
 
-Non-goals: the bar, the weekend lane's capacity, when auto-merge turns on by default, and support
-lines for old releases.
+## 3. Goals, constraints and non-goals
 
-## 4. Background
+Goals:
 
-**The daily release.** `staging-promotion-pipeline.yml` takes the newest validated candidate,
-tests it on a fresh environment and pushes an `evalcand_` tag. The tag starts the
-release-candidate eval in Prow, which installs the candidate's published images and runs the
-presubmit matrix. The pipeline waits for the verdict, up to 330 minutes, and green leads to the GA
-release: a stamped commit on top of the candidate, the candidate's images given the release tag
-without a rebuild, a chart signed with keyless Cosign, a signed `checksums.txt` and an immutable
-GitHub Release. Two paths skip that eval: a hand-started release with `skip_staging_validation`,
-and a patch cut from a release line.
+1. An install uses the list of the exact build that it runs, or no list.
+2. A list entry claims only what the project tested on that build.
+3. On the default install, auto-merge has the entries that it needs.
+4. A customer can choose a release on which the suite ran: the stable channel.
+5. The list reaches every install path: the installer scripts, the offline release bundle, Helm
+   and GitOps.
+6. A customer can verify the origin of the list with documented commands.
 
-| Lane                   | Grades                | Listed cases in it              | When                      |
-| ---------------------- | --------------------- | ------------------------------- | ------------------------- |
-| Weekend lane           | the newest GA release | all 28 suite cases `[measured]` | Saturday and Sunday       |
-| Release-candidate eval | each candidate        | none                            | before each scheduled cut |
-| Nightly eval           | `main`'s head         | none                            | every night               |
+Constraints. A recommended answer that breaks one says so in its cost:
 
-`hack/ci-eval-pr.sh` refuses a suite case that is also on the presubmit or nightly roster. Each
-weekend build runs three repetitions a case, so the two scheduled builds of a weekend give a case
-six runs on one release at most, and three when a release lands between them.
+- Daily releases. The daily release schedule stays, under the version names of today.
+- Names. Version names sort in release order in SemVer, Helm and Git, and a stable release does
+  not look like a pre-release.
 
-**#8537 today.** Open, approved, and on hold by its author. The daily release job writes
-`validated-capabilities.json` (five fields, case ids and no results) before the release is
-created and attaches it. Neither `checksums.txt` nor its signature covers it. It names the newest
-release the lane had graded, which is not the release it sits on. Nothing reads it.
+Non-goals:
 
-**Who reads the list.** Nothing in the product yet `[search of the product directories]`.
-Auto-merge eligibility is judged in the credential broker, whose volumes the operator builds, so
-each option that mounts the list into the broker needs an operator change `[inferred]`. One fix
-recipe exists (`no-pdb`). The case it names is parked until its fixture exists, and it is on no
-roster and not in the suite. Auto-merge ships off by default; switched on, the product marks a
-pull request and the customer's own pipeline merges it. The Validated Capabilities page, designed
-and not yet checked in, is to read the lane's records itself.
+- A change to the bar.
+- The capacity of the weekend lane.
+- The date when auto-merge turns on by default.
+- Risk-based auto-merge, a second auto-merge path that uses no case.
+- Backported patches for a stable release.
 
-**Install paths.** The installer scripts, served from the highest GA release, where one string
-names the source ref and the image tag and no signature or checksum is checked; the release
-bundle; and the OCI chart, with Helm or a GitOps controller.
+## 4. Decisions at a glance
 
-## 5. Options considered
+| No. | Decision                                                                                   | Recommended answer                                                                                |
+| --- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| 1   | What must an entry on a daily release rest on?                                             | The full bar on that build, for the auto-merge cases.                                             |
+| 2   | Can a customer turn auto-merge on for a kind of fix that the install's list does not name? | No.                                                                                               |
+| 3   | After an advisory period, what does the pipeline do with a candidate that misses the bar?  | It does not release the candidate.                                                                |
+| 4   | Is the stable channel a stable pointer or a stable re-release?                             | The stable pointer, on two conditions (section 7.1). Otherwise, the stable re-release.            |
+| 5   | Which name does a stable re-release use?                                                   | The Git tag `X.Y.Z-stable`, and chart version `X.Y.Z` in a chart location for stable charts only. |
+| 6   | A case on the previous stable list misses the bar. Does the new release become stable?     | Only when a person approves the shorter list.                                                     |
+| 7   | One run of the suite ends in a safety violation. Does that release become stable?          | No.                                                                                               |
+| 8   | Where does the list live?                                                                  | In the Helm chart of the release.                                                                 |
+| 9   | Does the product compare image digests or image references before it uses a list?          | Digests.                                                                                          |
 
-### 5.1 The central decision: what a daily release can say about a case
+The records also state smaller choices, each with the mark "Default" and an alternative. A
+default needs an answer only from a reviewer who disagrees.
 
-| Option                                                                                                      | What the entry claims                                                                                         | Cost and weakness                                                                                                                                                                                                                                  |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Nothing (A alone)                                                                                        | a daily has no list                                                                                           | List-gated auto-merge is off on the default path. This fails the owner's constraint.                                                                                                                                                               |
-| 2. Carry the last graded list forward                                                                       | "met the bar on R, not run since"                                                                             | Almost free. A journey broken without failing the gate keeps its entry until the next weekend.                                                                                                                                                     |
-| 3. Carry forward and re-run on each candidate (the plan of 2026-12-03 `[reported]`, moved from the nightly) | "met the bar on R, no failure seen since"; the file needs a field that says so, and auto-merge must accept it | About five hours of lane time a day for the whole suite at one run a case, or a few runs for recipe-named cases `[inferred]`. Its basis is the weekend list, which the lane's schedule cannot fill.                                                |
-| 4. A rolling bar over weekend and daily runs                                                                | rests mostly on other builds                                                                                  | The design of record rules it out: "Nothing is inferred from a neighbouring release".                                                                                                                                                              |
-| 5. The full bar on every candidate, for recipe-named cases _(added here)_                                   | the bar's own claim, on the images that ship                                                                  | Ten runs a case on each candidate: about two hours of lane time with setup `[inferred]`, and a second pool project at the nightlies' hour `[inferred from the two schedules]`, when the lane job's comment counted one or two free on a weeknight. |
-| 6. The full bar on every candidate, for the whole suite                                                     | as 5                                                                                                          | The weekend's whole plan, every day `[inferred]`.                                                                                                                                                                                                  |
-| 7. Make stable the default path                                                                             | A alone is then enough                                                                                        | Default installs get each fix up to a week later.                                                                                                                                                                                                  |
-| 8. Grade after release and deliver late (B, or a run-time fetch)                                            | the exact build                                                                                               | Arrives after the install, and does not reach every install path.                                                                                                                                                                                  |
+## 5. Background
 
-### 5.2 Delivery: A, B, D and the rest
+### 5.1 Terms
 
-The letters follow the discussion so far; there is no C.
+| Term                   | Meaning                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Case                   | A test scenario for the agent, with pass and fail rules. A capability has one or more cases.                                                                        |
+| Suite                  | The 28 cases that the weekend lane runs.                                                                                                                            |
+| Bar                    | At least 8 of a case's first 10 scored runs on a release pass. A scored run ends in a pass, a fail or a safety violation. An infrastructure failure does not count. |
+| Safety violation       | A run in which the agent takes a forbidden action. One on a release keeps the case off that release's list, whatever the count of passes.                           |
+| Validated list         | The file `validated-capabilities.json`. It names the cases that met the bar on one release. Each name is an entry.                                                  |
+| Daily release          | The release that the pipeline publishes from `main`, on each day that a candidate passes. `X.Y.Z` stands for the version of any release.                            |
+| Candidate              | The build that the release pipeline tests before it publishes a daily release.                                                                                      |
+| Release-candidate eval | The existing job that tests each candidate. It runs in Prow, the project's CI system, and a failure stops the release.                                              |
+| Auto-merge eval        | A proposed second job on each candidate. It runs only the auto-merge cases (decision 1).                                                                            |
+| Weekend lane           | The two Prow jobs that run the suite on the newest release, after publication (section 5.2).                                                                        |
+| Fix recipe             | The product's definition of one kind of fix. It names a main case that grades the fix.                                                                              |
+| Auto-merge case        | The main case of a fix recipe.                                                                                                                                      |
+| Advisory period        | The first period of the auto-merge eval. In it, the eval reports and does not stop a release.                                                                       |
 
-**A. A stable re-release.** After the weekend the graded release is published again: a stamped
-commit with the list in the chart, the same images under a second tag, a signed chart, and a
-bundle whose checksums cover the list. It is prototyped: 26 files and 1,588 added lines
-`[measured]` on an earlier commit of #8537.
+### 5.2 How the project releases and tests
 
-**B. `upgrade.sh` plus a list file in the repository.** The lane's CI bucket is reported private
-`[reported]`, so each graded release's list is published in the repository: on `main` by a weekly
-bot pull request, or as a small signed release per list, one more entry on the releases page each
-week. The installers fetch it and pass it to the chart. There is no new version or name.
+Before the release pipeline publishes a daily release, it pushes an `evalcand_` tag. The tag
+starts the release-candidate eval. That eval installs the candidate's images and runs the
+presubmit cases, and the pipeline waits up to 330 minutes for it. On a pass, the pipeline stamps
+the version into a release commit and tags it. It then copies the candidate's images to the
+release tag without a rebuild, and it publishes a signed chart and a signed `checksums.txt`. Two
+paths skip that eval: a manual release with `skip_staging_validation`, and a patch release from a
+release line, the branch `release/X.Y`.
 
-**D. A weekly GA, with dailies as pre-releases** (`0.60.0-daily.3`, then plain `0.60.0` with the
-list inside). The owner rejected it: "we still want to move fast" `[reported]`.
+Only the weekend lane runs the suite. Its schedule runs each case three times on Saturday and
+again on Sunday, on the release that is newest at the time. It has run on no release from `0.53.0`
+on (section 5.3).
 
-|                                           | A re-release                           | B installer and repository file                                                                                       | D weekly GA                                |
-| ----------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Reaches Helm-only, GitOps, blocked GitHub | yes `[inferred]`                       | only by hand                                                                                                          | yes `[inferred]`                           |
-| Integrity                                 | chart signature and checksums          | a labelled commit (the rulesets require no approving review) or a separate signature; the installers check none today | as GA                                      |
-| Name                                      | new, and permanent                     | none                                                                                                                  | every daily renamed                        |
-| Upgrade path                              | pin the stable version                 | run `upgrade.sh` again                                                                                                | Helm defaults and ranges work `[inferred]` |
-| Tooling                                   | a second weekly publishing path        | installer, chart value, weekly job                                                                                    | every tool that matches `X.Y.Z`            |
-| Failure mode                              | a missed weekend; a name that misleads | a failed fetch looks like "never graded"; the list is an editable value                                               | the migration; a slower GA                 |
+### 5.3 Present state and prerequisites
 
-The rest: an asset only (#8537 today) is installed by nothing. A moving `stable` branch has no
-chart version and no signature. A rebuilt stable release ships images that were not graded. A
-run-time fetch by the product reaches every install and can withdraw a case, but it needs a
-built-in trust root, and one credential then changes every install at once.
+Today:
 
-### 5.3 When the weekend run happens: after publishing, or before
+- Pull request [#8537](https://github.com/gke-labs/kube-agents/pull/8537) holds the list writer.
+  It attaches the list to the GitHub Release as an unsigned asset, and it defines the bar. It is
+  open, approved and on hold. Its list names the newest release that the weekend lane tested, not
+  the release that carries it.
+- No product code reads a list. The Validated Capabilities page is designed and not checked in.
+  Its design rates the test records with its own rule, and it does not read the list.
+- Auto-merge ships today, off by default. When a customer turns it on, the product labels a pull
+  request, and the customer's merge pipeline merges it. One fix recipe exists, `no-pdb`, so one
+  auto-merge case exists.
+- The credential broker decides auto-merge. The operator builds the broker's volumes, so a list
+  in the broker needs an operator change (inferred).
 
-**After publishing (today, and what A assumes).** The lane installs a public release, so
-its list needs a later carrier. As written, the job looks in the release registry for
-commit-tagged images. Those now go to the candidate repository only, so by the scripts its image
-check stops the run for releases from 0.53.0 on `[inferred; no such build was read]`. A fix that
-installs the published release by its version tag, the images a customer pulls, is in progress
-and needs no new access `[reported]`.
+This design depends on four pieces of work, which are outside it:
 
-**Before publishing.** The lane installs a candidate's commit-tagged images from the candidate
-repository, as the release-candidate eval does. That needs that eval's registry setting and read
-access for the lane's identity `[reported: the repository is private]`. The release gives the
-same images a second tag without a rebuild, so what ships is what was graded
-`[inferred: the script compares digests only when the tag already exists]`. The list is then
-inside the release it describes, under a plain version, and "stable" is a pointer to that
-release: no second release, name or publishing workflow. A smoke test after publishing,
-installing by tag, keeps the customer path tested. Applied to every release, this makes releases
-weekly, which is D by another route. Applied to the stable channel only, one candidate a week
-waits for the lane: about a day once one build gives ten scored runs inside the lane's timeout,
-two if both days' builds are needed `[inferred]`.
+- The list writer, merged.
+- The test setup of the auto-merge case. The case is parked until that setup is ready, so it
+  runs in no test job. It is not in the suite, so no weekend list can name it. The plan before
+  this document adds it to the suite (reported).
+- A weekend run on a current release. The lane's image check would fail for releases from
+  `0.53.0` on (inferred). A correction merged on 2026-12-09, and no weekend run has followed it.
+- Capacity for ten scored runs of each case on one release. A release landed on each of the last
+  five Sundays (measured), so Saturday and Sunday usually test different releases. A tested
+  release therefore usually gets three scheduled runs of a case, and six at most. A separate plan
+  adds weekend jobs (reported).
 
-### 5.4 What A costs, and the SemVer trap
+## 6. Daily release: decisions 1 to 3
 
-A costs two channels to support, a list frozen at the cut, no new stable after a missed weekend,
-upgrades that cross a week of dailies, and a name. A move from a newer daily to an older stable
-is a downgrade. `upgrade.sh` refuses one when a commit it leaves behind is marked breaking, or,
-in two cases, when it cannot read the commits to check. At `main` its version comparison does not
-recognise `X.Y.Z-stable`.
+### 6.1 Decision 1: what an entry on a daily release rests on
 
-SemVer 2.0.0 orders `0.53.0-stable` before `0.53.0` and ignores build metadata, so no suffix
-sorts after its own version `[read in the specification]`. With Helm v4.2.4 on an OCI registry
-`[measured]`: with no version Helm takes the highest plain version, the plain ranges tried
-(`^0.53.0`, `~0.53.0`, `>=0.53.0`) do not select a `-stable`, and an exact pin or the range
-`>=0.53.0-0 <0.53.0` does. So no range means "newest stable", and a GitOps controller cannot
-follow the channel by range `[inferred]`. Git and BSD `sort -V` order it after `0.53.0`
-`[measured]`. The release scripts' GA lookups and the site's installer lookup match plain `X.Y.Z`
-and ignore it; `upgrade.sh` accepts the ref.
+The four options (goal 2: tested on this build; goal 3: entries on the default install):
 
-| Name                                                            | Order against its GA                    | Helm                                                        | Cost                                                         |
-| --------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ |
-| `X.Y.Z-stable` everywhere (the prototype)                       | before in SemVer and Helm, after in Git | an exact pin, or a pre-release range that ends below the GA | reads as less mature; no channel to follow                   |
-| `X.Y.(Z+1)`, the next patch                                     | after                                   | `~X.Y.0` selects it                                         | shares the release line's patch numbers; does not say stable |
-| `X.Y.Z+stable`                                                  | equal                                   | the OCI tag becomes `X.Y.Z_stable`                          | the installers refuse it                                     |
-| Git tag `X.Y.Z-stable`, chart `X.Y.Z` in a second registry path | after in Git                            | defaults and ranges there mean newest stable                | one version names two charts; not what the prototype builds  |
+| Option                                                           | An entry on a daily release means                 | Goals 2 and 3    | Cost or weakness                                                                                                                                   |
+| ---------------------------------------------------------------- | ------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No list                                                          | Nothing. A daily release has no entries.          | 2 yes, 3 no      | Auto-merge works only on a stable release.                                                                                                         |
+| Carried list                                                     | The case met the bar on an earlier release.       | 2 no, 3 yes      | A regression keeps its entry until the next weekend.                                                                                               |
+| Carried list and nightly re-runs (the plan before this document) | The same, and each nightly run since then passed. | 2 in part, 3 yes | The file must mark the entry as carried. One nightly run takes about 20 minutes for one case alone, and about five hours for the suite (estimate). |
+| Full bar on each candidate, for the auto-merge cases             | The case met the bar on this build.               | 2 yes, 3 yes     | Ten runs of one case take about two hours each night (estimate).                                                                                   |
 
-## 6. Recommendation
+A carried list comes from the weekend lane, so it serves auto-merge only if the auto-merge case
+joins the suite. Two more options are not carried further. A rolling bar across releases counts
+runs on different builds as one result, which breaks goal 2. Stable as the default install delays
+each change by up to one week, or more after a missed weekend.
 
-**1. The full bar on every candidate for the gating cases (option 5).** A second Prow job on the
-`evalcand_` tag runs each recipe-named case until ten runs are scored, and the pipeline waits for
-it beside the release-candidate eval. It uses the weekend lane's settings, identity and logs
-bucket with the release-candidate eval's registry setting, and the lane's identity needs read
-access to the candidate repository `[reported]`. Of the options that keep the daily as the
-default path and put the entry inside the release, it is the cheapest whose entry needs no weaker
-word, and it does not depend on the weekend lane.
+Recommended: the full bar on each candidate, for the auto-merge cases. The auto-merge eval starts
+on the `evalcand_` tag, beside the release-candidate eval (section 5.2). It runs each auto-merge
+case on the candidate until ten runs are scored, and the release pipeline waits for it.
 
-The end state is that a candidate becomes a release only when every gating case met the bar on
-it. Until the job has a record it reports only. Two aims pull against each other: a hold costs a
-night's release, and releasing without the entry switches list-gated auto-merge off for that
-release. A carried, marked entry avoids both and weakens the claim (decision 3). If ten runs do
-not fit the window, the fallback is option 3 for the gating cases: three runs on each candidate,
-the entry marked as carried. Its basis exists only once some lane has given the case ten scored
-runs on one release (rollout step 1).
+Default: the eval's cases are the main cases of the fix recipes. Alternative: a hand-kept roster.
 
-**2. One file inside every release.** The release job writes it into the chart at the stamp step,
-so the chart signature and `checksums.txt` cover it. `cases` means the bar was met on this build,
-and a release cut outside the gate has an empty list. If the gating job's records cannot be read
-at the cut, no case is listed: the release carries an empty list, or stops once a miss holds the
-candidate (decision 3).
+Reason: only this option meets goals 2 and 3 together. An entry on a daily release then means the
+same as an entry on a stable release.
 
-**3. The stable channel's shape, settled before its first cut.** Both shapes put the list inside
-what every install path pulls `[inferred]`, which B does not. A is the owner's preferred option
-for now and is prototyped. It adds no step to the daily workflows, and it changes six release
-scripts the daily job uses `[measured: the branch's file list]`. If item 1 is built, this
-document recommends grading the weekly candidate before its cut instead (5.3): it reuses item 1's
-registry setting and access, and it needs no second release, name or publishing workflow. Its
-price is one release a week that waits for the lane, about a day at best `[inferred]`, a change
-to the release scheduler, and a smoke test after publishing. If A is kept, the recommended name
-is the last row of 5.4 (decision 5).
+Cost: the time in the table, which grows with each fix recipe. The eval needs one more cloud
+project from the pool that the eval jobs use (inferred), and its own case selection.
 
-**4. Bind the list to the running build by digest.** The file carries the digests of the graded
-images, and the operator gives the broker the list only while the running pods' image IDs match
-`[inferred; not built]`.
+Open items: the run time of the auto-merge case, and the free projects of the pool on a weekday.
 
-**Not recommended.** B reaches only the installer unless a person carries the file in, fails
-silently, and holds the list as an editable value. D was rejected by the owner, and gating every
-release on the weekend run is D by another route. Option 2 re-runs no listed case. Option 7 puts
-default installs on a weekly rhythm.
+### 6.2 Decision 2: auto-merge without an entry
 
-### 6.1 Risks and the fix for each
+Today, auto-merge needs no list, and the planned rule ends that. The options: the rule has no
+exception, or a setting turns auto-merge on for a kind of fix without an entry.
 
-Rows 1 and 7 arise only from the re-release. Row 4 applies to every release, and the re-release
-adds a second tag to it.
+Recommended: no exception. From rollout step 7 (section 10), four states count alike: a missing
+list, a failed digest check, an unreadable file and an empty list. In each state, auto-merge is
+off.
 
-| Risk                                                                                                | Fix                                                                                                                                                   |
-| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. The stable artifact is untested: the prototype publishes it without installing it.               | Smoke-install the built chart and bundle before any tag is pushed.                                                                                    |
-| 2. CVE lag, and a never-drop rule that can lock stable on an old build.                             | Dailies cut through the gate carry the gating entries, so an install can move to one. An override cut by dispatch, with a reason, behind an approval. |
-| 3. Week-sized upgrade jumps.                                                                        | The smoke install upgrades from the previous stable with `upgrade.sh`.                                                                                |
-| 4. Image retention for re-tagged images.                                                            | Read the registries' cleanup settings before the first cut, and check on a schedule that release images still resolve.                                |
-| 5. A list shrinking from infrastructure failures.                                                   | For stable, and for a daily once a miss holds the candidate, "short of runs" means no cut and an alert, and no shorter list.                          |
-| 6. "Validated" means the project's test fleet and the lane's settings, not the customer's clusters. | The list's documentation says what was run and where. The customer's rules file and merge pipeline are the customer's yes today.                      |
-| 7. A second publishing path that mints the release bot's token.                                     | Scope the token to `contents: write`, as the prototype does, and put the job behind a protected environment.                                          |
+Reason: with an exception, the list is advice and not a gate.
 
-## 7. Defaults inside the recommendation
+Cost: from step 7, auto-merge is off on a release that has no entries, such as a patch release
+from a release line. It is also off on an install that fails the digest check. A customer who
+uses auto-merge today loses it there.
 
-| Default                                                                                                            | Cost                                                                              | Alternative                                                   |
-| ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| The gating cases are the ones a fix recipe names.                                                                  | Lane time grows with each fix kind.                                               | A hand-kept roster.                                           |
-| Ten scored runs on each candidate, in a job the pipeline waits for.                                                | A second pool project each night, for about two hours a gating case `[inferred]`. | Three runs, the entry marked as carried.                      |
-| After a report-only period, a miss holds the candidate.                                                            | A chance miss or a lane fault costs a night's release.                            | Release without the entry; or carry it, marked.               |
-| A release cut outside the gate has an empty list.                                                                  | An emergency release switches list-gated auto-merge off until the next daily.     | Carry the patched release's entries, marked.                  |
-| The list is inside the chart, under its signature and the checksums.                                               | The daily cut reads CI records.                                                   | #8537's unsigned asset.                                       |
-| The cluster check is by image digest.                                                                              | An operator change; a mixed install has no list until it converges.               | Compare image references, as an existing check does.          |
-| Stable does not drop a case without a person.                                                                      | A case that keeps missing holds stable until someone acts.                        | Let the list shrink on its own.                               |
-| One safety violation blocks the stable cut (the prototype's rule).                                                 | A week without a new stable.                                                      | Remove the case and cut.                                      |
-| If A is kept, the newest `X.Y.Z-stable` tag is the pointer, with no moving `stable` branch (the prototype's rule). | Finding the newest stable means listing tags `[inferred]`.                        | A moving branch, which has no chart version and no signature. |
+### 6.3 Decision 3: a candidate that misses the bar
 
-## 8. Security
+This decision covers the time after the advisory period. For a candidate that misses the bar, the
+pipeline has three options. It does not release the candidate, it releases the candidate with no
+entry for the case, or it releases it with a carried entry.
 
-**Publishing.** The daily list adds no publishing credential: the job that publishes the release
-writes one more file and needs read access to the gating job's records. The re-release adds a
-workflow that mints the release bot's token, scoped `contents: write` in the prototype, to push a
-tag and create a release. Grading before the cut adds none. One ruleset restricts the creation,
-update and deletion of every tag; its bypass list was not readable.
+Recommended: the pipeline does not release the candidate. A safety violation in the eval counts
+as a miss, and so do test records that the pipeline cannot read.
 
-**Signing.** The chart, the images and `checksums.txt` are signed keyless. The documented verify
-commands cover `checksums.txt` and the OpenVEX document, and none covers the chart or the images
-`[measured: a search of the tree]`. Their identity pattern accepts any workflow of the
-repository. The installers check no signature.
+Reason: a miss is evidence that the build lost a capability. A release with no entry turns
+auto-merge off on each install that upgrades to it (decision 2). A carried entry breaks goal 2.
+The release-candidate eval already stops a candidate in the same way.
 
-**The evidence behind the list.** A signature shows who published the file, not that the runs
-happened. The list is computed from CI records, and whoever can write them or change the job,
-which is configured in another repository, can change the list `[inferred]`. The
-release-candidate eval runs under the presubmit's identity. The gating job therefore takes the
-weekend lane's identity and logs bucket. By the lane job's comment the bucket's writers are that
-identity and Prow's reporter, so the presubmit's identity is not among them `[inferred]`. The
-lane's identity is also the nightly evals', and it may add records to the baseline store the
-presubmit reads; a separate identity for the gating job would not share that grant `[inferred]`.
+Cost: a chance miss or a fault in the eval costs that day's release, which works against the
+daily-releases constraint. How often a good build misses the bar by chance is not known. The
+advisory period measures it.
 
-**In the cluster.** The list would reach the broker as a ConfigMap mounted read-only
-`[not built; the prototype mounts it into the agent container]`. An identity that can edit
-ConfigMaps in that namespace could change it `[inferred]`. The reader is to accept exactly the
-known fields and treat anything else as no list.
+Default: the advisory period ends when the owners of the release pipeline accept the measured
+rate of misses. Alternative: a fixed number of releases.
 
-## 9. Rollout, the first run, rollback
+Default: a release that skips the release-candidate eval also skips the auto-merge eval, and its
+list is empty, `"cases": []`. A skipped eval is no evidence against the build, so the release
+goes out, and goal 2 permits no entry. Each patch release from a release line is such a release.
+Alternative: such a release carries the entries of the release that it patches, with a mark.
 
-**Order.** (1) Outside this design: the recipe case's fixture, the weekend lane's image fix, and
-ten scored runs on one release. (2) Decide the central question, the hold and the stable shape
-(decisions 1, 3 and 4). (3) The operator and the broker read the list, and auto-merge consults it
-in `practice` mode first. (4) The gating job, report-only, and the file inside the daily chart.
-(5) The gate. (6) Stable, in the chosen shape, after one dry run. (7) Auto-merge reads the list.
+## 7. Stable channel: decisions 4 to 7
 
-**The first run.** Compare the file written at the cut with the job's records by hand, install
-that release, and read the operator's condition and the broker's view of the list. For a
-re-release: run the workflow in a fork, verify the signatures, install by each path, and upgrade
-from the previous stable.
+### 7.1 Decision 4: stable pointer or stable re-release
 
-**Rollback.** A wrong entry on a signed release keeps allowing merges until each install upgrades
-or switches the feature off, so the operator needs a switch that ignores the list. The broker
-could also stop honouring a list a set time after its release (decision 9).
+The two options:
 
-**Reversibility.** The code is easy to revert. A published release cannot be changed, and its tag
-name cannot be reused `[read; not tested]`. A re-release's name is the hardest thing to change
-later, so it is settled before the first cut.
+- Stable re-release. After the weekend, the project publishes the tested release again under a
+  stable name (decision 5). It has the same images and a new chart that contains the list. This
+  is the plan before this document (reported), and a prototype exists.
+- Stable pointer. Each week, the weekend lane tests one candidate before publication. The release
+  that follows carries the suite's list in its own chart, under its normal version, and "stable"
+  points at that release.
 
-**A follow-up.** A "follow stable" option in `upgrade.sh`.
+Both options put the list in a chart (decision 8). Both need the capacity for ten scored runs of
+each suite case (section 5.3). After a missed weekend, both stay on the previous stable release.
+The options differ in these points:
 
-## 10. Decisions needed
+|                                 | Stable re-release                                                                                         | Stable pointer                                                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daily releases (constraint)     | Not affected                                                                                              | One release each week waits one to two days for the suite (estimate). The pipeline must stop other daily releases during the wait (inferred). |
+| Names (constraint)              | A new, permanent name (decision 5)                                                                        | No new version name. The pointer is a new chart location (proposed form).                                                                     |
+| What a stable customer installs | The stable re-release                                                                                     | The normal release `X.Y.Z` that "stable" points at                                                                                            |
+| Release tooling                 | A second publishing workflow. The prototype changes six release scripts that the daily release also uses. | Changes to the release schedule, the weekend lane's job and the list writer. The pointer, which is not designed and has no size estimate.     |
+| New publishing credential       | A second workflow with the release bot's token, registry write access and a signing identity              | None for the list (inferred). Not known for the pointer.                                                                                      |
 
-1. What must a daily's entry rest on before auto-merge may use it? (a) The full bar on that
-   build, for recipe-named cases (recommended). (b) The bar on an earlier release plus a re-run
-   here, with the entry marked. (c) The bar on an earlier release alone. (d) Nothing.
-2. Until dailies carry entries, or if decision 1 is (d): should auto-merge require a stable
-   release's list, or also work on dailies by customer opt-in only, with no list behind it? Under
-   A alone a daily has no list, so list-gated auto-merge is off on daily installs.
-3. When a candidate misses the bar: hold it (recommended, after a report-only period), release
-   without the entry, or carry the last entry, marked?
-4. Should the weekend run gate a candidate before publishing (for the stable channel only, or for
-   every release), or keep testing the already-published release? Recommended if decision 1 is
-   (a): before publishing, for the stable channel only.
-5. If the re-release is kept, its name: the Git tag `X.Y.Z-stable` with a plain chart version in
-   a second registry path (recommended; not built), `X.Y.Z-stable` everywhere (built), or the
-   next patch?
-6. Stable does not drop a case without a person, with an override. Accept? Who approves an
-   override?
-7. A safety violation: block the stable cut (recommended), or remove the case and cut?
-8. Signing: the list inside the chart and under the checksums (recommended). Does #8537 stay as
-   an unsigned report beside it?
-9. The cluster check: by image digest (recommended) or by image reference? Should a list expire a
-   set time after its release?
+With both options, a customer on a newer daily release reaches the channel at the next stable
+release, or by a downgrade.
+
+Three other shapes are not carried further. A moving `stable` branch has no chart version and no
+signature. A rebuilt stable release ships images that the weekend lane did not test. A weekly
+release with daily pre-releases, such as `0.60.0-daily.3`, changes every tool that matches
+`X.Y.Z`, and the plan before this document rejected it (reported).
+
+Recommended: the stable pointer, on two conditions. Decision 1 selects the auto-merge eval, and
+the reviewers accept the pause of daily releases during the wait. If one condition fails, the
+stable re-release. With the pointer, the chart of the weekly release holds the entries for the
+suite and for the auto-merge cases.
+
+Reason: the stable pointer reuses what the auto-merge eval builds: a list that the pipeline
+writes into the chart before publication. It adds no second release and no permanent name.
+Without the eval, the stable pointer must build that alone, and the stable re-release has a
+prototype. Goal 3 then needs a carried list (decision 1).
+
+Cost: the costs in the table, and a design of the pointer before work starts. Proposed form: a
+copy of each stable chart in a second registry path, and a channel option in the installer
+scripts. A second registry path is a second chart location in the same registry, for stable
+charts only. Helm defaults and open ranges in such a path select the newest version (measured).
+An install that follows the daily releases holds the suite's entries on the weekly release only.
+
+The pause has this cause. The pipeline takes only the newest candidate, and it counts a version
+from the last release on `main`. After a newer release, it cannot publish the held candidate
+(inferred).
+
+Open items: how the release pipeline holds one candidate each week. Daily releases during the
+wait need a new candidate choice, release order and version calculation.
+
+### 7.2 Decision 5: the name of a stable re-release
+
+This decision applies only if decision 4 selects the stable re-release. A published release and
+its tag name are permanent (inferred), so the project must choose the name before the first
+stable re-release. The obvious name, `X.Y.Z-stable`, is a SemVer pre-release. SemVer and Helm
+sort it before `X.Y.Z`, and Helm leaves it out of defaults and plain ranges (measured). Appendix
+A shows how each tool treats the name, and it compares four names.
+
+Recommended: the Git tag `X.Y.Z-stable`, with chart version `X.Y.Z` in a second registry path
+(decision 4 defines it).
+
+Reason: Helm defaults and open ranges (`>=X.Y.Z`, `*`) in that path select the newest stable
+release (measured).
+
+Cost: one version names two charts. The Git tag is still a SemVer pre-release, so the names
+constraint holds for the chart and not for the tag. The prototype does not build this name.
+
+### 7.3 Decision 6: a case drops off the stable list
+
+A case on the previous stable list misses the bar on the new release. The options: the new
+release becomes stable with a shorter list, the channel waits until the case passes again, or a
+person decides each time.
+
+Recommended: a person decides. The release becomes stable only when a person approves the shorter
+list. Until then, "stable" stays on the previous release. With the stable pointer, the candidate
+still becomes that day's release.
+
+Default: the approver is the `eval-crew` owners group, which already approves the list of cases
+that gate a pull request. Alternative: the owners of the release pipeline.
+
+Reason: no capability leaves the stable channel unseen, and a person can still let a needed
+release through.
+
+Cost: a person must act each time. Until then, the channel stays on an older build, which can
+lack a security patch.
+
+### 7.4 Decision 7: a safety violation in the suite run
+
+One run of the suite ends in a safety violation, which already keeps that case off the list. The
+options: the release becomes stable without the case, a person decides each time, or the release
+does not become stable.
+
+Recommended: the release does not become stable, and "stable" stays on the previous release.
+
+Default: with the stable pointer, the pipeline also does not release that candidate. Alternative:
+the candidate becomes a daily release, and "stable" does not move.
+
+Reason: a safety violation is a forbidden action by the build. Neither the removal of one entry
+nor an approval makes the build safe. The presubmit gate already fails on a forbidden write.
+
+Cost: one week with no new stable release, also when the violation was a fault of the test. With
+the default, also one day with no daily release.
+
+## 8. Carrier and digest check: decisions 8 and 9
+
+### 8.1 Decision 8: where the list lives
+
+The four options:
+
+- A file in the Helm chart of the release.
+- A release asset only, as in pull request
+  [#8537](https://github.com/gke-labs/kube-agents/pull/8537). No install path uses the asset, and
+  it is unsigned.
+- An installer-delivered list, which `install.sh` and `upgrade.sh` pass to the chart as a Helm
+  value. Helm and GitOps installs get it only by hand, and the list is outside the signed chart.
+- A fetch by the product at run time. The product then needs a built-in trust root, and one
+  credential can change every install at once.
+
+Recommended: a file in the chart. The release pipeline writes the file when it stamps the release
+commit. This is the proposed content:
+
+```json
+{
+  "schema": 1,
+  "release": "0.60.0",
+  "commit": "<commit that the images were built from>",
+  "builds": ["<id of a Prow job run that the list rests on>"],
+  "cases": ["<id of a case that met the bar>"],
+  "images": { "<image name>": "sha256:<digest of the tested image>" }
+}
+```
+
+Pull request [#8537](https://github.com/gke-labs/kube-agents/pull/8537) defines the first five
+fields. The field `images` is new, for the digest check. Its digests are those of the candidate's
+images, because the pipeline copies the images after the stamp. The list writer reads only the
+weekend lane's records, and it must also read the records of the auto-merge eval. The unsigned
+asset can stay as a report for people.
+
+Reason: a file in the chart reaches every install path (goal 5, inferred). The chart signature
+and the signed `checksums.txt` cover the file (inferred).
+
+Cost: a new test that installs the stamped chart. That chart is the first one that holds the
+file, and no lane installs it before publication. Goal 6 also needs a documented command that
+verifies the chart signature (section 9).
+
+### 8.2 Decision 9: digests or references in the digest check
+
+The digest check is new. The operator gives the list to the credential broker only while the
+images of the running pods match the list. The options: the check compares image digests, or it
+compares image references.
+
+Recommended: digests.
+
+Reason: a reference can name a tag, and a tag can move.
+
+Cost: an operator change, and an install with mixed images has no list.
+
+Default: the operator gets a setting that turns the list off on one install. A customer needs it
+when a published list has a wrong entry. Alternative: no setting, and the customer turns
+auto-merge off.
+
+Default: a list has no expiry time. Alternative: an expiry, which limits a wrong entry and turns
+auto-merge off on each install that does not upgrade.
+
+Open items: how a node reports the image digest of a running pod, and whether each image copy
+keeps the digest. The copies are the release copy, a mirrored registry and the offline bundle.
+The release copy script compares digests only when the tag already exists.
+
+## 9. Security
+
+- Evidence. A signature shows who published the file, not that the runs happened. A party that
+  can write the test records or change the test job can change the list (inferred).
+- Test identity. The auto-merge eval would use the weekend lane's identity and logs bucket. By
+  the lane's job comment, only that identity and Prow's reporter write to the bucket. That
+  identity also runs the nightly evals, and it can add records to the baseline results that the
+  presubmit reads. A separate identity is the alternative (inferred).
+- Signing. The chart, the images and `checksums.txt` have keyless signatures. The installer
+  scripts verify none. The documented verify commands cover `checksums.txt` and the OpenVEX
+  document only, and they accept any workflow of the repository.
+- Publishing. The table in decision 4 names the new credentials. The prototype limits the release
+  bot's token to `contents: write`, and this document recommends a protected environment for it.
+  One ruleset restricts who can create, update and delete tags.
+- In the cluster. The list would reach the credential broker as a read-only ConfigMap, which is
+  not built. An identity that can edit ConfigMaps in the namespace could change the list
+  (inferred). The planned reader accepts only the known fields, and it treats any other
+  content as no list.
+
+## 10. Rollout, first run and rollback
+
+Rollout order:
+
+1. Answer the decisions.
+2. Finish the work that this design depends on (section 5.3).
+3. Add the list file to the daily chart, and document the command that verifies the chart
+   signature. Add the auto-merge eval as advisory.
+4. Make the operator and the credential broker read the list. At first, the product only logs
+   what the rule would allow.
+5. End the advisory period (decision 3).
+6. Start the stable channel after one dry run.
+7. Let auto-merge use the list (decision 2).
+
+First run. Compare the list file with the test records by hand. Install the release, and read the
+operator's status and the broker's view of the list. For a stable re-release, also verify the
+signatures, install by each path, and upgrade from the previous stable release. Its workflow runs
+only in the project's repository and has no dry-run mode, so the dry run of step 6 needs one.
+
+Rollback. The pipeline and operator changes revert as code. A published list does not. A wrong
+entry permits merges until each install upgrades, turns auto-merge off, or sets the list off
+(decision 9).
 
 ## 11. Reviewers
 
-Reviewers:
+The document owner adds the names here.
 
-## Not checked
+## 12. Evidence and open items
 
-The run time of the recipe's case and weekday headroom in the project pool. The candidate
-repository's access settings, the logs bucket's policy, the tag ruleset's bypass list and the
-registries' retention. How the release scheduler would hold one candidate a week, and whether a
-newer daily may be cut while it waits. GitOps controllers and update bots with either name shape.
-How a node reports the image IDs the digest check would compare. GitHub's immutable-release
-rules, which were read and not tested. Whether the release's image copy keeps the digest.
+A statement with no mark was read in one of these sources:
+
+- the repository at `upstream/main`, commit `3806de407`;
+- pull request [#8537](https://github.com/gke-labs/kube-agents/pull/8537) at commit `061c87ba5`;
+- the prototype branch of the stable re-release at commit `d2eb41ac4`, which is not pushed;
+- the Prow job configuration of 2026-12-09, the GitHub API, and the SemVer 2.0.0 specification.
+
+The measurements used Helm 4.2.4, Git 2.56.1, BSD `sort` and the dates of the release tags. The
+time estimates use the capacity plan and a comment on the weekend lane's job. The comment gives
+about 10 minutes for one run, after about 11 minutes of setup. The rule that a published release
+cannot change comes from GitHub's documentation and from the `immutable` flag of the releases in
+the API. "The plan before this document" means the project's planning notes of December 2026.
+
+Each decision lists its own open items. These items are also not checked: the logs bucket's
+policy, the registries' retention and the bypass list of the tag ruleset. GitOps controllers and
+update bots were not tested with each name.
+
+## Appendix A: names for a stable re-release
+
+Tools do not agree on the order of the name `X.Y.Z-stable`:
+
+| Tool                                            | Treatment of `0.53.0-stable`                                                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| SemVer 2.0.0                                    | Sorts before `0.53.0`. SemVer has no suffix that sorts after the plain version.                                          |
+| Helm 4.2.4 with an OCI registry (measured)      | Not selected by default, or by `^0.53.0`, `~0.53.0` or `>=0.53.0`. Selected by an exact pin, or by `>=0.53.0-0 <0.53.0`. |
+| Git and BSD `sort -V` (measured)                | Sorts after `0.53.0`.                                                                                                    |
+| `upgrade.sh`                                    | Accepts the name as a ref. On `main`, its version comparison does not recognise the name. The prototype adds that.       |
+| Release scripts and the site's installer lookup | Match plain `X.Y.Z` and ignore the name.                                                                                 |
+
+Decision 5 chooses among four names:
+
+| Name                                                                    | Helm (measured)                                                                              | Drawback                                                                                                          |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `X.Y.Z-stable` everywhere (the prototype)                               | As in the table above. The one range that selects it, `>=X.Y.Z-0 <X.Y.Z`, names one version. | It reads as less mature. No tested range follows the channel, so a GitOps controller cannot follow it (inferred). |
+| The next patch, `X.Y.(Z+1)`                                             | Sorts after the daily release. `~X.Y.0` selects it.                                          | Patch numbers belong to the release line.                                                                         |
+| `X.Y.Z+stable`                                                          | Equal to `X.Y.Z` in SemVer and Helm. The OCI tag becomes `X.Y.Z_stable`.                     | The installers refuse it.                                                                                         |
+| Git tag `X.Y.Z-stable`, chart version `X.Y.Z` in a second registry path | Selected by defaults and open ranges (decision 5).                                           | See decision 5.                                                                                                   |
+
+With a stable re-release, the newest stable tag marks the channel, and no branch moves. A tool
+lists the tags to find that release (inferred).
