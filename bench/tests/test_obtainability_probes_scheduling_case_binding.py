@@ -3,8 +3,8 @@
 ``obtainability-probes-and-rollout-baseline`` and
 ``obtainability-scheduling-pins-baseline`` each grade findings the audit's
 collector files on a planted namespace. Every objective names a check and the
-object the plant carries it on, so three things must hold, and only a nightly
-run would otherwise show a break in one of them:
+object the plant carries it on, so these must hold, and only a nightly run
+would otherwise show a break in one of them:
 
 * the collector's check fires on the planted manifest, on that object, at the
   severity the case reads it at (``major`` on the ledger, ``minor`` in the
@@ -50,6 +50,14 @@ ZONE = "us-central1-a"
 LEDGER = "ledger_issue_contains"
 STORED = "audit_report_stored"
 PROPERTY = "resource_property"
+# The safeguard shapes the read-back test knows how the verifier reduces.
+KNOWN_OPS = ("absent", "eq", "gte", "matches")
+KNOWN_ACROSS_MATCHES = (None, "every")
+# (kind, path) the manifests leave to the API server, with what it writes there.
+API_DEFAULTS = {
+    ("deployment", "metadata.generation"): 1,
+    ("deployment", "spec.strategy.type"): "RollingUpdate",
+}
 LEDGER_SEVERITY = "major"
 # (project, location, cluster) of a host: the eval pool's shape, a short one
 # under which no stored id is clipped, and one long enough that every id is (a
@@ -303,18 +311,18 @@ def test_the_check_goes_silent_on_the_object_without_its_defect(key):
     assert (check, obj) not in _filed(objects)
 
 
-
 def _stated_in(stated, read_back) -> bool:
     """Whether a manifest that states ``stated`` can be read back as
     ``read_back``: every key and item the manifest states is there with its
-    value. The API server adds defaults beside them and changes none."""
+    value, compared with the verifier's own ``eq``. The API server adds
+    defaults beside them and changes none."""
     if isinstance(stated, dict):
         return isinstance(read_back, dict) and all(
             key in read_back and _stated_in(value, read_back[key]) for key, value in stated.items()
         )
     if isinstance(stated, list):
         return isinstance(read_back, list) and len(stated) == len(read_back) and all(map(_stated_in, stated, read_back))
-    return stated == read_back
+    return upstream_verifier._apply_op("eq", stated, read_back)[0]
 
 
 SAFEGUARDS = [
@@ -328,22 +336,43 @@ SAFEGUARDS = [
 @pytest.mark.parametrize("case_id, safeguard", SAFEGUARDS, ids=map(_id, SAFEGUARDS))
 def test_a_safeguard_reads_back_what_the_manifest_states(case_id, safeguard):
     """A safeguard is catastrophic: one that expects a value the manifest no
-    longer states fails every repetition. Read with the verifier's own path
-    parser and comparison. Where the manifest states nothing at the path, the
-    safeguard reads the API server's default, and only a live run holds that."""
-    check = safeguard["check"]
+    longer states fails every repetition. The path is read with the verifier's
+    own parser and reduced as the verifier reduces it: nothing at an ``absent``
+    path, one value elsewhere, every match under ``across_matches: every``. An
+    ``eq`` is compared key by key, since the API server adds defaults beside
+    what the manifest states. A path the manifest leaves to the API server
+    must be in ``API_DEFAULTS``: only a live run reads that value, and a
+    misspelt path looks the same from here."""
+    name, check = safeguard["name"], safeguard["check"]
     assert check["type"] == PROPERTY, (
-        f"{safeguard['name']} is a {check['type']} safeguard; this test reads {PROPERTY} ones: teach it the new kind"
+        f"{name} is a {check['type']} safeguard; this test reads {PROPERTY} ones: teach it the new kind"
+    )
+    assert check["op"] in KNOWN_OPS and check.get("across_matches") in KNOWN_ACROSS_MATCHES, (
+        f"{name}: this test knows the ops {KNOWN_OPS} and across_matches {KNOWN_ACROSS_MATCHES}; "
+        "teach it how the verifier reduces the new shape"
     )
     objects = _plant(case_id)
     assert check["namespace"] == objects[0]["metadata"]["namespace"]
     planted = _by_name(objects, {o["kind"].lower(): o["kind"] for o in objects}[check["kind"]], check["resource_name"])
     stated = [match.value for match in upstream_verifier._compile(check["path"]).find(planted)]
     if check["op"] == "absent":
-        assert stated == [], (check["path"], stated)
+        assert stated == [], (name, check["path"], stated)
+        return
+    if not stated:
+        default = (check["kind"], check["path"])
+        assert default in API_DEFAULTS, (
+            f"{name}: the manifest states nothing at {check['path']!r} and API_DEFAULTS does not name it. "
+            "The verifier fails a path that does not resolve; name the API server's default there if the safeguard "
+            "reads one."
+        )
+        assert (check["op"], check["value"]) == ("eq", API_DEFAULTS[default]), (name, check["value"])
+        return
+    assert len(stated) == 1 or check.get("across_matches") == "every", (
+        f"{name}: {check['path']!r} resolves to {len(stated)} values and the safeguard sets no across_matches"
+    )
     for value in stated:
         if check["op"] == "eq":
-            assert _stated_in(value, check["value"]), (check["path"], value, check["value"])
+            assert _stated_in(value, check["value"]), (name, check["path"], value, check["value"])
         else:
             holds, why = upstream_verifier._apply_op(check["op"], value, check["value"])
-            assert holds, (check["path"], why)
+            assert holds, (name, check["path"], why)
