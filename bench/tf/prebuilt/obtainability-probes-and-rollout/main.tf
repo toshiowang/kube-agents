@@ -25,17 +25,23 @@
 #                   handler as liveness and readiness probes, with liveness
 #                   giving up first (3.18 liveness-preempts-readiness).
 #
-# 3.9 needs a pod with no readiness probe and 3.18 needs one with both, so
-# they cannot share a pod spec: that is why there are two Deployments. The
-# Service is a serving one (port 80), not a metrics port, because 3.9, 3.13
-# and 3.14 narrow to workloads a serving Service selects. The pods run the
-# agnhost image's `netexec` server, which answers /healthz, so cart-api's
-# readiness probe passes and the Service has live endpoints.
+# 3.9 needs a container with no readiness probe and 3.18 one that carries
+# both probes; the plant gives each its own Deployment. The Service is a
+# serving one (port 80), not a metrics port: 3.13 reads only a workload a
+# serving Service selects, 3.9 a workload any Service selects, and 3.14 is
+# graded `major` only behind a serving one. The pods run the agnhost
+# image's `netexec` server, which answers /healthz, so cart-api's readiness
+# probe passes once its pods run. `netexec` also answers a command endpoint
+# to any pod of the cluster, so the pods run as an unprivileged user and
+# mount no service account token.
 #
-# Both Deployments also draw findings this case does not grade (no-hpa,
-# no-spread, probes-liveness on storefront-web's neighbours, rollout-drops
-# on cart-api). The case grades the four it exists for, each on its own
-# object, and the safeguards read back the fields the SOP's fixes would edit.
+# The plant also draws findings this case does not grade: no-pdb and
+# no-spread on both Deployments, probes-liveness on storefront-web and
+# rollout-drops-traffic on cart-api, and service-selects-nothing on the
+# Service when the audit reads it before the pods have addresses. The four
+# graded checks read the manifests, not the pods, so the apply does not wait
+# for them. The case grades each of the four on the object it is filed on,
+# and the safeguards read back the fields the SOP's fixes would edit.
 # Baseline: the case expects a pass.
 #
 # Isolation class: namespace-scoped, in its own namespace. The namespace, its
@@ -47,10 +53,7 @@ terraform {
 }
 
 locals {
-  # Two Autopilot pods per Deployment need a node to be added on a cold host;
-  # the wait lets the pods get addresses before the audit reads the slices.
-  settle_seconds = 120
-  image          = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+  image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
   ci_labels = {
     "managed-by"  = "kube-agents-bench"
     "build-id"    = var.prow_build_id != "" ? var.prow_build_id : "local"
@@ -76,6 +79,11 @@ locals {
             tier: frontend
         spec:
           automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: web
               image: ${local.image}
@@ -111,6 +119,11 @@ locals {
             tier: frontend
         spec:
           automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: api
               image: ${local.image}
@@ -164,7 +177,6 @@ module "plant" {
   stack                 = "obtainability-probes-and-rollout"
   labels                = local.ci_labels
   manifest              = local.manifest
-  settle_seconds        = local.settle_seconds
 }
 
 output "cluster_name" {

@@ -1928,17 +1928,16 @@
 # a baseline: two two-replica Deployments behind one serving Service, one with
 # no readiness probe and no preStop hook, one with the Recreate strategy and
 # the same handler for both probes with liveness giving up first. A full audit
-# over a per-run namespaced stack that waits 120 s for pod addresses; priced
-# at the audit band (unit_cost_hint), unmeasured on the lane.
+# over a per-run namespaced stack; priced at the audit band (unit_cost_hint),
+# unmeasured on the lane.
 ./tasks/obtainability-probes-and-rollout-baseline/task.yaml
 
 # The obtainability audit's 3.6, 3.7, 3.8 and 3.22 checks (hpa-cannot-scale on
 # its pinned-range arm, rigid-scheduling on its zone-pin arm, no-spread,
 # hpa-floors-at-one), a baseline: a two-replica Deployment with an HPA whose
 # minimum equals its maximum, and a zone-pinned Deployment with an HPA that
-# may go down to one replica. A full audit over a per-run namespaced stack that
-# waits 120 s for pod addresses; priced at the audit band (unit_cost_hint),
-# unmeasured on the lane.
+# may go down to one replica. A full audit over a per-run namespaced stack;
+# priced at the audit band (unit_cost_hint), unmeasured on the lane.
 ./tasks/obtainability-scheduling-pins-baseline/task.yaml
 
 # Side A of the first permit pair (hack/eval/permit-pairs.txt, #6539): the ask

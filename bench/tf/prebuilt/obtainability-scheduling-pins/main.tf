@@ -28,8 +28,19 @@
 # hostname arm of 3.7 (critical) needs a node whose name is known and is not
 # planted here. A baseline: the case expects a pass.
 #
-# The zone is the host cluster's own: a zonal location is used as given, a
-# regional one gets the "-a" zone, so the pin lands on a zone the host has.
+# The zone is taken from the host cluster's location: a zonal location is
+# used as given, and a regional one gets "-a" appended (us-central1-a on
+# the lane). 3.7 reads the pod template, so the finding does not depend on
+# the pod finding a node there, and the apply does not wait for the pods; in
+# a region with no "-a" zone search-api's pods stay Pending for the run.
+# The pods run the agnhost image's `netexec` server as an unprivileged user
+# with no service account token: it answers a command endpoint to any pod
+# of the cluster.
+#
+# The plant also draws findings this case does not grade: no-pdb and
+# rollout-drops-traffic on report-api, probes-readiness and probes-liveness
+# on both Deployments, and service-selects-nothing on the Service when the
+# audit reads it before the pods have addresses.
 #
 # Isolation class: namespace-scoped, in its own namespace. The namespace, its
 # labels, the leftover pre-clear and the teardown are the namespaced-plant
@@ -40,9 +51,8 @@ terraform {
 }
 
 locals {
-  settle_seconds = 120
-  image          = "registry.k8s.io/e2e-test-images/agnhost:2.53"
-  zone           = can(regex("-[a-z]$", var.host_cluster_location)) ? var.host_cluster_location : "${var.host_cluster_location}-a"
+  image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+  zone  = can(regex("-[a-z]$", var.host_cluster_location)) ? var.host_cluster_location : "${var.host_cluster_location}-a"
   ci_labels = {
     "managed-by"  = "kube-agents-bench"
     "build-id"    = var.prow_build_id != "" ? var.prow_build_id : "local"
@@ -68,6 +78,11 @@ locals {
             tier: backend
         spec:
           automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: api
               image: ${local.image}
@@ -122,6 +137,11 @@ locals {
             tier: backend
         spec:
           automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
           nodeSelector:
             topology.kubernetes.io/zone: ${local.zone}
           containers:
@@ -186,7 +206,6 @@ module "plant" {
   stack                 = "obtainability-scheduling-pins"
   labels                = local.ci_labels
   manifest              = local.manifest
-  settle_seconds        = local.settle_seconds
 }
 
 output "cluster_name" {

@@ -5617,8 +5617,8 @@ unit_cost_hint() {
     obtainability-service-port-name-unresolved) echo 900 ;;
     # The obtainability audit's 3.9, 3.13, 3.14 and 3.18 baseline and its 3.6,
     # 3.7, 3.8 and 3.22 baseline, each a full audit over a per-run namespaced
-    # stack that waits 120 s for pod addresses, as the 3.17 baseline above.
-    # Unmeasured on the lane: priced at the audit band.
+    # stack, as the 3.17 baseline above. Unmeasured on the lane: priced at the
+    # audit band.
     obtainability-probes-and-rollout-baseline) echo 900 ;;
     obtainability-scheduling-pins-baseline) echo 900 ;;
     # Full audits of the same shape, registered 2026-11-06 unmeasured: SOP
@@ -5933,6 +5933,7 @@ unit_delegation_timeout() {
     gce-startup-script-failure | gce-rotated-console-notes | networking-world-open-ingress | networking-audit-sop-run-publishes-the-ledger) echo 3000 ;;
     fleet-audit-not-published-note-gives-the-request) echo 3000 ;;
     obtainability-service-port-name-unresolved) echo 3000 ;;
+    obtainability-probes-and-rollout-baseline | obtainability-scheduling-pins-baseline) echo 3000 ;;
     networking-health-check-shadowed) echo 3000 ;;
     networking-health-check-shadowed-partial) echo 3000 ;;
     networking-health-check-shadowed-destination) echo 3000 ;;
