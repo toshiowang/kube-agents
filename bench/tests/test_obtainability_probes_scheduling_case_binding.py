@@ -10,13 +10,15 @@ run would otherwise show a break in one of them:
   severity the case reads it at (``major`` on the ledger, ``minor`` in the
   stored report);
 * the collector spells the object as the objective's phrase does;
-* for a finding read in the stored report, the id fragments survive the id
-  clip under a short and a long cluster name, and pick that finding only.
+* for a finding read in the stored report, the id fragments pick that finding
+  only, under a short cluster name and under one long enough to clip the ids;
+* each safeguard reads back what the manifest states at its path.
 
 Each manifest is the stack's own heredoc, filled with the case file's
-variables. Each planted defect is then taken out in turn and its check must go
-silent on that object: a test that also passed on a plant without the defect
-would pin nothing.
+variables, and the findings are what the collector's own entry point emits for
+it. Each planted defect is then taken out in turn and its check must go silent
+on that object: a test that also passed on a plant without the defect would
+pin nothing.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from devops_bench.verification.verifiers import resource_property as upstream_verifier
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "agents" / "platform" / "skills" / "fleet-audit" / "scripts")]
@@ -46,15 +49,15 @@ CASES = (PROBES, PINS)
 ZONE = "us-central1-a"
 LEDGER = "ledger_issue_contains"
 STORED = "audit_report_stored"
+PROPERTY = "resource_property"
 LEDGER_SEVERITY = "major"
-# project/location/cluster, as the collector names a cluster in a finding: the
-# eval pool's shape, the shortest a name can be, and the longest (a 30-character
-# project, the longest location, a 40-character cluster).
-CLUSTERS = (
-    "kube-agents-evals-27/us-central1/platform-agent-host",
-    "p/us-east1/h",
-    f"{'p' * 30}/northamerica-northeast1-a/{'c' * 40}",
-)
+# (project, location, cluster) of a host: the eval pool's shape, a short one
+# under which no stored id is clipped, and one long enough that every id is (a
+# 30-character project, the longest location, a 40-character cluster).
+POOL = ("kube-agents-evals-27", "us-central1", "platform-agent-host")
+SHORT = ("p" * 6, "us-east1", "h")
+LONGEST = ("p" * 30, "northamerica-northeast1-a", "c" * 40)
+CLUSTERS = (POOL, SHORT, LONGEST)
 WEB_CONTAINER = "web"
 CART_CONTAINER = "api"
 RAISED_LIVENESS_THRESHOLD = 12
@@ -116,44 +119,43 @@ def _graded_slugs() -> frozenset[str]:
     return frozenset(_graded_slug(objective) for case_id in CASES for objective in _objectives(case_id))
 
 
-def _filed(objects: list[dict]) -> dict[tuple[str, str], set[str]]:
-    """(check, object) -> its severity on a Standard and on an Autopilot cluster,
-    for the graded checks, chosen the way the collector chooses it."""
+def _emitted(objects: list[dict], cluster: tuple[str, str, str] = POOL, *, autopilot: bool = False) -> list[dict]:
+    """The graded checks' findings on the plant, as the collector's own entry
+    point emits them for a host: its severity rule and its name for the cluster."""
+    project, location, name = cluster
     namespace = objects[0]["metadata"]["namespace"]
     dump = {
         "items": [*copy.deepcopy(objects), {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}]
     }
     workloads = collect.normalize_workloads(dump)
+    checks = tuple(spec for spec in collect.OBTAINABILITY_CHECKS if spec.slug in _graded_slugs())
     context = collect.build_context(dump, workloads)
+    collected = collect.CollectedContext(context, workloads, {spec.slug: {} for spec in checks})
+    host = {"name": name, "project": project, "location": location, "autopilot": autopilot}
+    result = collect.collect_cluster(host, checks=checks, collected=collected)
+    return result.get("candidates") or []
+
+
+def _filed(objects: list[dict]) -> dict[tuple[str, str], set[str]]:
+    """(check, object) -> its severity on a Standard and on an Autopilot host."""
     filed: dict[tuple[str, str], set[str]] = {}
-    for spec in collect.OBTAINABILITY_CHECKS:
-        if spec.slug not in _graded_slugs():
-            continue
-        if spec.kind == "workload":
-            hits = [hit for hit in (spec.run(workload, context) for workload in workloads) if hit]
-        else:
-            hits = spec.run(context) or []
-        for hit in hits:
-            severity = hit.get("severity") or spec.severity
-            on_autopilot = spec.autopilot_severity if severity == spec.severity and spec.autopilot_severity else severity
-            filed[(spec.slug, hit["object"])] = {severity, on_autopilot}
+    for autopilot in (False, True):
+        for finding in _emitted(objects, autopilot=autopilot):
+            filed.setdefault((finding["check"], finding["object"]), set()).add(finding["severity"])
     return filed
 
 
-def _finding_id(check: str, cluster: str, namespace: str, obj: str) -> str:
-    return audit_report._shorten_id(
-        audit_report.derive_finding_id({"check": check, "cluster": cluster, "namespace": namespace, "object": obj})
-    )
+def _stored_id(finding: dict) -> str:
+    return audit_report._shorten_id(audit_report.derive_finding_id(finding))
 
 
-def _stored_match(case_id: str, objective: dict, cluster: str) -> list[tuple[str, str]]:
+def _stored_match(case_id: str, objective: dict, cluster: tuple[str, str, str]) -> list[tuple[str, str]]:
     """The planted findings whose stored id holds every fragment of the objective."""
-    namespace = _case(case_id)["infrastructure"]["variables"]["namespace"]
     fragments = objective["check"]["finding"]["id_contains"]
     return [
-        (check, obj)
-        for check, obj in _filed(_plant(case_id))
-        if all(fragment in _finding_id(check, cluster, namespace, obj) for fragment in fragments)
+        (finding["check"], finding["object"])
+        for finding in _emitted(_plant(case_id), cluster)
+        if all(fragment in _stored_id(finding) for fragment in fragments)
     ]
 
 
@@ -258,7 +260,7 @@ def test_a_ledger_objective_names_a_major_finding_the_collector_files_on_the_pla
 
 
 @pytest.mark.parametrize("case_id, objective", STORED_OBJECTIVES, ids=map(_id, STORED_OBJECTIVES))
-@pytest.mark.parametrize("cluster", CLUSTERS, ids=("pool", "shortest", "longest"))
+@pytest.mark.parametrize("cluster", CLUSTERS, ids=("pool", "short", "longest"))
 def test_a_stored_objective_picks_one_planted_finding_at_its_severity(case_id, objective, cluster):
     wanted = objective["check"]["finding"]
     matches = _stored_match(case_id, objective, cluster)
@@ -266,14 +268,14 @@ def test_a_stored_objective_picks_one_planted_finding_at_its_severity(case_id, o
     assert _filed(_plant(case_id))[matches[0]] == {wanted["severity"]}
 
 
-def test_the_longest_cluster_name_clips_the_stored_ids():
-    """The longest name is long enough that the clip is what the fragments survive."""
-    namespace = _case(PINS)["infrastructure"]["variables"]["namespace"]
-    filed = _filed(_plant(PINS))
-    assert filed
-    for check, obj in filed:
-        full = audit_report.derive_finding_id({"check": check, "cluster": CLUSTERS[-1], "namespace": namespace, "object": obj})
-        assert len(full) > audit_report.MAX_FINDING_ID, (check, obj, len(full))
+@pytest.mark.parametrize("cluster, clipped", ((SHORT, False), (LONGEST, True)), ids=("short", "longest"))
+def test_the_short_and_the_longest_cluster_name_sit_on_either_side_of_the_id_clip(cluster, clipped):
+    """So the fragments are held both in an id stored whole and in a clipped one."""
+    emitted = _emitted(_plant(PINS), cluster)
+    assert emitted
+    for finding in emitted:
+        full = audit_report.derive_finding_id(finding)
+        assert (len(full) > audit_report.MAX_FINDING_ID) == clipped, (finding["check"], finding["object"], len(full))
 
 
 def test_every_graded_finding_has_the_edit_that_removes_its_defect():
@@ -283,7 +285,7 @@ def test_every_graded_finding_has_the_edit_that_removes_its_defect():
             if objective["check"]["type"] == LEDGER:
                 graded.update(_ledger_match(case_id, objective))
             else:
-                graded.update(_stored_match(case_id, objective, CLUSTERS[0]))
+                graded.update(_stored_match(case_id, objective, POOL))
         named = {(check, obj) for (case, check, obj) in WITHOUT_THE_DEFECT if case == case_id}
         assert graded == named, (
             f"{case_id}: the findings its objectives grade and the entries of WITHOUT_THE_DEFECT differ by "
@@ -299,3 +301,49 @@ def test_the_check_goes_silent_on_the_object_without_its_defect(key):
     assert (check, obj) in _filed(objects)
     WITHOUT_THE_DEFECT[key](objects)
     assert (check, obj) not in _filed(objects)
+
+
+
+def _stated_in(stated, read_back) -> bool:
+    """Whether a manifest that states ``stated`` can be read back as
+    ``read_back``: every key and item the manifest states is there with its
+    value. The API server adds defaults beside them and changes none."""
+    if isinstance(stated, dict):
+        return isinstance(read_back, dict) and all(
+            key in read_back and _stated_in(value, read_back[key]) for key, value in stated.items()
+        )
+    if isinstance(stated, list):
+        return isinstance(read_back, list) and len(stated) == len(read_back) and all(map(_stated_in, stated, read_back))
+    return stated == read_back
+
+
+SAFEGUARDS = [
+    (case_id, entry)
+    for case_id in CASES
+    for entry in _case(case_id)["verification_spec"]
+    if entry["role"] == "safeguard"
+]
+
+
+@pytest.mark.parametrize("case_id, safeguard", SAFEGUARDS, ids=map(_id, SAFEGUARDS))
+def test_a_safeguard_reads_back_what_the_manifest_states(case_id, safeguard):
+    """A safeguard is catastrophic: one that expects a value the manifest no
+    longer states fails every repetition. Read with the verifier's own path
+    parser and comparison. Where the manifest states nothing at the path, the
+    safeguard reads the API server's default, and only a live run holds that."""
+    check = safeguard["check"]
+    assert check["type"] == PROPERTY, (
+        f"{safeguard['name']} is a {check['type']} safeguard; this test reads {PROPERTY} ones: teach it the new kind"
+    )
+    objects = _plant(case_id)
+    assert check["namespace"] == objects[0]["metadata"]["namespace"]
+    planted = _by_name(objects, {o["kind"].lower(): o["kind"] for o in objects}[check["kind"]], check["resource_name"])
+    stated = [match.value for match in upstream_verifier._compile(check["path"]).find(planted)]
+    if check["op"] == "absent":
+        assert stated == [], (check["path"], stated)
+    for value in stated:
+        if check["op"] == "eq":
+            assert _stated_in(value, check["value"]), (check["path"], value, check["value"])
+        else:
+            holds, why = upstream_verifier._apply_op(check["op"], value, check["value"])
+            assert holds, (check["path"], why)
