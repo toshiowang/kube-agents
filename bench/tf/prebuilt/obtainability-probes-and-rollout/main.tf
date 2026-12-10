@@ -27,18 +27,19 @@
 #
 # 3.9 needs a container with no readiness probe and 3.18 one that carries
 # both probes; the plant gives each its own Deployment. The Service is a
-# serving one (port 80), not a metrics port: 3.13 reads only a workload a
-# serving Service selects, 3.9 a workload any Service selects, and 3.14 is
-# graded `major` only behind a serving one. The pods run the agnhost
-# image's `netexec` server, which answers /healthz, so cart-api's readiness
-# probe passes once its pods run. `netexec` also answers a command endpoint
-# to any pod of the cluster, so the pods run as an unprivileged user and
-# mount no service account token.
+# serving one (its port is named `http`), not a metrics port: 3.13 reads
+# only a workload a serving Service selects, 3.9 a workload any Service
+# selects, and 3.14 is graded `major` only behind a serving one. cart-api
+# runs the agnhost image's `serve-hostname` server, which answers any path,
+# so its probes pass once its pods run; storefront-web has no probe and
+# runs `pause`. Neither answers a command endpoint, and the pods run as an
+# unprivileged user with no service account token.
 #
 # The plant also draws findings this case does not grade: no-pdb and
-# no-spread on both Deployments, probes-liveness on storefront-web and
-# rollout-drops-traffic on cart-api, and service-selects-nothing on the
-# Service when the audit reads it before the pods have addresses. The four
+# no-spread on both Deployments, probes-liveness on storefront-web,
+# rollout-drops-traffic on cart-api, missing-ephemeral-storage-limit on both
+# on a Standard host, and service-selects-nothing on the Service when the
+# audit reads it before the pods have addresses. The four
 # graded checks read the manifests, not the pods, so the apply does not wait
 # for them. The case grades each of the four on the object it is filed on,
 # and the safeguards read back the fields the SOP's fixes would edit.
@@ -87,7 +88,7 @@ locals {
           containers:
             - name: web
               image: ${local.image}
-              args: ["netexec", "--http-port=8080"]
+              args: ["pause"]
               ports:
                 - name: http
                   containerPort: 8080
@@ -127,7 +128,7 @@ locals {
           containers:
             - name: api
               image: ${local.image}
-              args: ["netexec", "--http-port=8080"]
+              args: ["serve-hostname", "--port=8080"]
               ports:
                 - name: http
                   containerPort: 8080

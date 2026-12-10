@@ -33,14 +33,15 @@
 # the lane). 3.7 reads the pod template, so the finding does not depend on
 # the pod finding a node there, and the apply does not wait for the pods; in
 # a region with no "-a" zone search-api's pods stay Pending for the run.
-# The pods run the agnhost image's `netexec` server as an unprivileged user
-# with no service account token: it answers a command endpoint to any pod
-# of the cluster.
+# No check reads the pods, so they run the agnhost image's `pause`, which
+# listens on nothing, as an unprivileged user with no service account
+# token.
 #
 # The plant also draws findings this case does not grade: no-pdb and
 # rollout-drops-traffic on report-api, probes-readiness and probes-liveness
-# on both Deployments, and service-selects-nothing on the Service when the
-# audit reads it before the pods have addresses.
+# on both Deployments, missing-ephemeral-storage-limit on both on a
+# Standard host, and service-selects-nothing on the Service when the audit
+# reads it before the pods have addresses.
 #
 # Isolation class: namespace-scoped, in its own namespace. The namespace, its
 # labels, the leftover pre-clear and the teardown are the namespaced-plant
@@ -86,7 +87,7 @@ locals {
           containers:
             - name: api
               image: ${local.image}
-              args: ["netexec", "--http-port=8080"]
+              args: ["pause"]
               ports:
                 - name: http
                   containerPort: 8080
@@ -147,7 +148,7 @@ locals {
           containers:
             - name: api
               image: ${local.image}
-              args: ["netexec", "--http-port=8080"]
+              args: ["pause"]
               ports:
                 - name: http
                   containerPort: 8080
