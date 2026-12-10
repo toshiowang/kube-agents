@@ -16,10 +16,11 @@ gpu-stress-test-diagnosis
 # Added 2026-11-09 when the case landed on main (#5000): the shortest chain then.
 fleet-audit-unchanged-manifest-skips-synthesis
 # Added 2026-12-10 with the case (#6003), priced at the audit band (900s). On
-# that day's main this was the longest chain; the shorter three were left to
-# cases then under review or about to be proposed. With this case here and
-# its sibling on main-d, the longest and the shortest chain were then 1800s
-# apart: the largest stack-case hint, so the balance test passed with no room.
+# the main it was branched from (9e85a4b88) this was the longest chain; the
+# shorter three were left to cases then under review or about to be proposed.
+# With this case here and its sibling on main-d, the longest and the shortest
+# chain were then 1800s apart: the largest stack-case hint, so the balance test
+# passed with no room.
 obtainability-probes-and-rollout-baseline
 # alert-history-overnight-from-ledger (#4056): two loopback posts, 200s default, into
 # the shortest chain at the time.
