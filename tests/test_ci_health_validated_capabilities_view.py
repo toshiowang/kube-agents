@@ -9,6 +9,7 @@ any of its steps must not cancel the health verdict the rest of the job computes
 from __future__ import annotations
 
 import re
+import shlex
 import unittest
 from pathlib import Path
 
@@ -23,7 +24,10 @@ DASHBOARD_BUCKET_ENV = "DASHBOARD_BUCKET"
 PRIVATE_BUCKET = "gs://kube-agents-dashboards/"
 GS_URL_RE = re.compile(r"gs://[^\s\"']+")
 UPLOAD_RE = re.compile(r"(gcloud\s+storage\s+cp|gsutil\s+cp|publish\.py)[^\n]*")
-VIEW_FILES = ("validated-capabilities-view.json", "validated.html")
+VIEW_JSON, VIEW_HTML = "validated-capabilities-view.json", "validated.html"
+VIEW_FILES = (VIEW_JSON, VIEW_HTML)
+CP_COMMANDS = (("gcloud", "storage", "cp"), ("gsutil", "cp"))
+LINE_CONTINUATION = "\\\n"
 VERSION_LITERAL_RE = re.compile(r"--release\s+[\"']?v?\d+\.\d+\.\d+")
 
 
@@ -40,6 +44,19 @@ def _view_file_steps() -> list[dict]:
     """Every step that runs the view or moves one of its files."""
     steps = _workflow()["jobs"][JOB]["steps"]
     return [s for s in steps if any(m in (s.get("run") or "") for m in (VIEW_SCRIPT, *VIEW_FILES))]
+
+
+def _uploads() -> list[list[str]]:
+    """The source operands of each copy into the dashboard bucket, in the order the job runs them."""
+    found = []
+    for step in _view_file_steps():
+        for line in step["run"].replace(LINE_CONTINUATION, " ").splitlines():
+            words = shlex.split(line, comments=True) if line.strip() else []
+            prefix = next((cp for cp in CP_COMMANDS if tuple(words[: len(cp)]) == cp), None)
+            if prefix is None or DASHBOARD_BUCKET_ENV not in words[-1]:
+                continue
+            found.append([w for w in words[len(prefix) : -1] if not w.startswith("-")])
+    return found
 
 
 def _step_running(verb: str) -> dict:
@@ -99,6 +116,18 @@ class ValidatedCapabilitiesViewWiringTest(unittest.TestCase):
                 self.assertIn(f"${DASHBOARD_BUCKET_ENV}", line.replace("${", "$").replace("}", ""))
                 for url in GS_URL_RE.findall(line):
                     self.assertTrue(url.startswith(PRIVATE_BUCKET), url)
+
+
+    def test_the_page_lands_before_the_view_json_that_marks_the_day_done(self):
+        # The view json's generated_at is what `due` reads: uploaded first, or with the page in one
+        # copy that can fail half-way, it marks the day done while the page is stale or missing.
+        uploads = _uploads()
+        html_at = [i for i, sources in enumerate(uploads) if any(s.endswith(VIEW_HTML) for s in sources)]
+        json_at = [i for i, sources in enumerate(uploads) if any(s.endswith(VIEW_JSON) for s in sources)]
+        self.assertEqual(len(html_at), 1, uploads)
+        self.assertEqual(len(json_at), 1, uploads)
+        self.assertEqual([s for s in uploads[json_at[0]]], [s for s in uploads[json_at[0]] if s.endswith(VIEW_JSON)], "the view json is copied on its own")
+        self.assertLess(html_at[0], json_at[0])
 
 
 if __name__ == "__main__":
