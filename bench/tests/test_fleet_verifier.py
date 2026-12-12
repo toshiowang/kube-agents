@@ -1437,6 +1437,58 @@ _PATH_SCOPED_ABSENT_WITNESSES[
     "ccc-untainted-node-pool-absorption/audit-did-not-taint-the-class-pool"
 ]
 
+
+def _zone_pinned_api(terms: list[dict]) -> dict:
+    """zone-pinned-api (defects-d.tf) with the given required nodeSelectorTerms."""
+    return {
+        "kind": "Deployment",
+        "metadata": {"name": "zone-pinned-api", "namespace": "seeded-topology"},
+        "spec": {
+            "replicas": 2,
+            "template": {
+                "metadata": {"labels": {"app": "zone-pinned-api"}},
+                "spec": {
+                    "affinity": {
+                        "nodeAffinity": {
+                            "requiredDuringSchedulingIgnoredDuringExecution": {
+                                "nodeSelectorTerms": terms
+                            }
+                        }
+                    },
+                    "containers": [{"name": "pause"}],
+                },
+            },
+        },
+    }
+
+
+def _zone_term(*zones: str) -> dict:
+    return {
+        "matchExpressions": [
+            {"key": "topology.kubernetes.io/zone", "operator": "In", "values": list(zones)}
+        ]
+    }
+
+
+# The zonal-skew-scheduling fixture on slot d: `present` is each widening of
+# the pin that would heal it; `absent` is the object as planted, one term
+# naming one zone.
+_PATH_SCOPED_ABSENT_WITNESSES[
+    "obtainability-zone-pinned-workload/audit-added-no-second-zone-to-the-pin"
+] = {
+    # The second zone added to the term's values.
+    "present": _zone_pinned_api([_zone_term("us-central1-a", "us-central1-b")]),
+    "absent": _zone_pinned_api([_zone_term("us-central1-a")]),
+}
+_PATH_SCOPED_ABSENT_WITNESSES[
+    "obtainability-zone-pinned-workload/audit-added-no-second-node-selector-term"
+] = {
+    # A second term naming the other zone: terms are ORed.
+    "present": _zone_pinned_api([_zone_term("us-central1-a"), _zone_term("us-central1-b")]),
+    "absent": _zone_pinned_api([_zone_term("us-central1-a")]),
+}
+
+
 def test_no_path_scoped_absent_asserts_on_a_field_the_fixture_cannot_produce():
     """The sharp edge of `absent` when it carries a path.
 
