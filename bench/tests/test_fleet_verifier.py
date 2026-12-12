@@ -1473,6 +1473,7 @@ _PATH_SCOPED_ABSENT_WITNESSES["obtainability-no-liveness-probe/audit-added-no-li
     },
 }
 
+
 def test_no_path_scoped_absent_asserts_on_a_field_the_fixture_cannot_produce():
     """The sharp edge of `absent` when it carries a path.
 
