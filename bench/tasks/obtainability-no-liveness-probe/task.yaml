@@ -1,6 +1,6 @@
-# Missing liveness probe (obtainability-audit): the fixture's Deployment
-# `checkout-gateway` (two replicas, on the seeded fleet's slot a, role
-# no-pdb-workload) has a container, `gateway`, with no livenessProbe.
+# Workloads, OOM, probes and HPA (obtainability-audit): the fixture's
+# Deployment `checkout-gateway` (two replicas, on the seeded fleet's slot a,
+# role no-pdb-workload) has a container, `gateway`, with no livenessProbe.
 # Obtainability 3.10 `probes-liveness` names it from the manifest as `minor`,
 # always, with a `kind: manual` remediation and no generated probe YAML: a
 # probe's path, port and timings are application knowledge, and a badly tuned
