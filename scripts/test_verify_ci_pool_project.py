@@ -5923,6 +5923,17 @@ class ComputeSweeperGrantMatchesGrantersTest(unittest.TestCase):
         self.assertIn('--member="${COMPUTE_SWEEP_SA}" \\\n  --role="projects/${PROJECT_ID}/roles/${COMPUTE_SWEEP_ROLE_ID}"', script)
         self.assertIn('--permissions="${COMPUTE_SWEEP_PERMISSIONS}"', script)
 
+    def test_holds_list_and_delete_for_every_chain_kind_the_sweep_takes(self):
+        spec = importlib.util.spec_from_file_location("ci_sweep_compute_plants", checker._ROOT / "hack" / "ci_sweep_compute_plants.py")
+        sweep = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sweep)
+        for _, noun, _ in sweep.COMPUTE_CHAIN_KINDS:
+            first, *rest = noun.split("-")
+            resource = first + "".join(word.capitalize() for word in rest)
+            for verb in ("list", "delete"):
+                with self.subTest(noun=noun, verb=verb):
+                    self.assertIn(f"compute.{resource}.{verb}", checker.COMPUTE_SWEEP_PERMISSIONS)
+
     def test_matches_the_repair_block_on_the_prerequisites_page(self):
         page = (checker._ROOT / "docs" / "ci-pool-projects.md").read_text()
         create = re.search(rf"gcloud iam roles create {checker.COMPUTE_SWEEP_ROLE_ID} (.*?)\n```", page, re.S)
