@@ -952,7 +952,7 @@ class AlertPolicySweepTest(unittest.TestCase):
         commands_run = []
         sweep.sweep_project("p", runner=self.runner_for([], commands_run), now=self.now)
         kinds = [cmd[1] for cmd in commands_run if "list" in cmd]
-        self.assertEqual(kinds, ["container"] + ["compute"] * 7 + ["monitoring"])
+        self.assertEqual(kinds, ["container"] + ["compute"] * 8 + ["monitoring"])
         self.assertEqual(
             commands_run[-1], ["gcloud", "monitoring", "policies", "list", "--project=p", "--format=json"])
 
@@ -986,7 +986,7 @@ class AlertPolicySweepTest(unittest.TestCase):
         self.assertIn("alert_policies: list (could not list alert policies in p: denied)", str(ctx.exception))
         self.assertEqual(ctx.exception.deleted["networks"], ["bench-vpc-1"])
         self.assertEqual(sweep._counts(ctx.exception.deleted), {**_zero_counts(), "networks": 1})
-        self.assertEqual([cmd[1] for cmd in commands_run if "list" in cmd], ["container"] + ["compute"] * 7 + ["monitoring"])
+        self.assertEqual([cmd[1] for cmd in commands_run if "list" in cmd], ["container"] + ["compute"] * 8 + ["monitoring"])
 
     def test_nine_fractional_digit_creation_time_is_gated_by_age(self):
         # A protobuf Timestamp as the Monitoring API writes it; fromisoformat
@@ -1087,7 +1087,8 @@ class ChainSweepTest(unittest.TestCase):
             }],
         }
 
-    def runner_for(self, listed, commands_run, refuse=(), delete_rc=0):
+    @staticmethod
+    def runner_for(listed, commands_run, refuse=(), delete_rc=0):
         """A gcloud that lists `listed` by kind and refuses the kinds in `refuse`."""
         def mock_runner(cmd, capture_output=True, text=True, check=False):
             commands_run.append(cmd)
@@ -1128,7 +1129,7 @@ class ChainSweepTest(unittest.TestCase):
         self.assertEqual(res["health_checks"], ["psc-hc"])
         self.assertEqual(res["networks"], ["psc-producer", "psc-consumer"])
         self.assertEqual(res[sweep.ORPHANED_ACCOUNTS_KEY], ["gke-nodes-ka-bench-s-ab12cd@p.iam.gserviceaccount.com"])
-        self.assertEqual([cmd[1] for cmd in commands_run if "list" in cmd], ["container"] + ["compute"] * 7 + ["monitoring"])
+        self.assertEqual([cmd[1] for cmd in commands_run if "list" in cmd], ["container"] + ["compute"] * 8 + ["monitoring"])
 
     def test_unmarked_endpoints_young_plants_and_a_deleting_cluster_survive(self):
         """The mark comes before every other rule: an unmarked object on a selected
@@ -1248,7 +1249,7 @@ class ChainSweepTest(unittest.TestCase):
         self.assertEqual(ctx.exception.deleted["clusters"], [])
         self.assertEqual(ctx.exception.deleted["service_attachments"], ["psc-sa"])
         self.assertEqual(ctx.exception.deleted["networks"], ["psc-producer", "psc-consumer"])
-        self.assertEqual([cmd[1] for cmd in commands_run if "list" in cmd], ["container"] + ["compute"] * 7 + ["monitoring"])
+        self.assertEqual([cmd[1] for cmd in commands_run if "list" in cmd], ["container"] + ["compute"] * 8 + ["monitoring"])
 
     def test_a_chain_delete_failure_is_reported_and_the_rest_still_sweeps(self):
         commands_run = []
@@ -1269,10 +1270,86 @@ class ChainSweepTest(unittest.TestCase):
         self.assertEqual(sweep.SweepError("x").deleted, sweep.empty_kinds())
         self.assertEqual(list(sweep.empty_kinds()), [
             "clusters", "forwarding_rules", "service_attachments", "backend_services", "health_checks",
-            "addresses", "subnets", "networks", "alert_policies"])
+            "routers", "addresses", "subnets", "networks", "alert_policies"])
         self.assertEqual(
             sweep._counts({**sweep.empty_kinds(), "clusters": ["a"], sweep.ORPHANED_ACCOUNTS_KEY: ["sa"]}),
             {**_zero_counts(), "clusters": 1})
+
+
+NAT_PLANT = "kube-agents-bench plant (networking-cloud-nat-no-ip); safe to delete when no eval run holds the infra lock"
+
+
+class RouterSweepTest(unittest.TestCase):
+    """The Cloud Router a NAT plant leaves: it holds its network, carries the
+    description prefix and no labels, and goes with its plant network."""
+
+    def setUp(self):
+        self.now = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+        self.old_ts = (self.now - timedelta(hours=6)).isoformat()
+        self.recent_ts = (self.now - timedelta(hours=1)).isoformat()
+
+    def listed(self, network_ts, router_description=NAT_PLANT):
+        router = {"name": "bench-nat-noip-1a2b3c4d", "creationTimestamp": self.old_ts, "region": REGION,
+                  "network": NETWORK_URL + "bench-nat-noip-1a2b3c4d",
+                  "nats": [{"name": "bench-nat-noip-1a2b3c4d", "natIpAllocateOption": "AUTO_ONLY"}]}
+        if router_description is not None:
+            router["description"] = router_description
+        return {
+            "networks": [{"name": "bench-nat-noip-1a2b3c4d", "description": NAT_PLANT, "creationTimestamp": network_ts}],
+            "routers": [router],
+        }
+
+    def sweep(self, listed, commands_run, refuse=()):
+        out = io.StringIO()
+        runner = ChainSweepTest.runner_for(listed, commands_run, refuse=refuse)
+        with mock.patch("sys.stdout", out):
+            res = sweep.sweep_project("p", max_age_hours=4.0, runner=runner, now=self.now)
+        return res, out.getvalue()
+
+    def test_the_nat_stack_router_carries_the_description_the_sweep_matches(self):
+        stack = _REPO_ROOT / "bench" / "tf" / "prebuilt" / "networking-cloud-nat-no-ip" / "main.tf"
+        content = stack.read_text(encoding="utf-8")
+        router = re.search(r'(?ms)^resource "google_compute_router" "[^"]+" \{(.*?)^\}', content)
+        self.assertIsNotNone(router, "the NAT stack declares no google_compute_router")
+        assert router is not None
+        self.assertRegex(router.group(1), r"(?m)^\s*description\s*=\s*local\.plant_description\s*$")
+        description = re.search(r'(?m)^\s*plant_description\s*=\s*"([^"]+)"', content)
+        assert description is not None
+        self.assertTrue(sweep.matches_plant_description(description.group(1)))
+
+    def test_a_router_under_a_selected_plant_network_goes_by_region_before_the_network(self):
+        commands_run = []
+        res, _ = self.sweep(self.listed(self.old_ts), commands_run)
+        self.assertEqual([cmd for cmd in commands_run if "delete" in cmd], [
+            ["gcloud", "compute", "routers", "delete", "bench-nat-noip-1a2b3c4d", "--project=p", "--region=us-central1", "--quiet"],
+            ["gcloud", "compute", "networks", "delete", "bench-nat-noip-1a2b3c4d", "--project=p", "--quiet"],
+        ])
+        self.assertEqual(res["routers"], ["bench-nat-noip-1a2b3c4d"])
+        self.assertEqual(sweep._counts(res), {**_zero_counts(), "routers": 1, "networks": 1})
+
+    def test_a_router_under_a_young_plant_network_is_skipped(self):
+        commands_run = []
+        res, out = self.sweep(self.listed(self.recent_ts), commands_run)
+        self.assertEqual([cmd for cmd in commands_run if "delete" in cmd], [])
+        self.assertEqual(res["routers"], [])
+        self.assertIn("skipping router bench-nat-noip-1a2b3c4d: parent plant bench-nat-noip-1a2b3c4d is younger than 4.0h", out)
+
+    def test_a_router_without_the_plant_description_is_never_touched(self):
+        for description in (None, "a team's own NAT router"):
+            with self.subTest(description=description):
+                commands_run = []
+                res, _ = self.sweep(self.listed(self.old_ts, router_description=description), commands_run)
+                self.assertEqual([cmd for cmd in commands_run if "delete" in cmd and "routers" in cmd], [])
+                self.assertEqual(res["routers"], [])
+
+    def test_a_refused_router_list_is_the_failure_and_the_rest_still_sweeps(self):
+        commands_run = []
+        with self.assertRaises(sweep.SweepError) as ctx:
+            self.sweep(self.listed(self.old_ts), commands_run, refuse=("routers",))
+        self.assertIn("routers: list (could not list routers in p: denied)", str(ctx.exception))
+        self.assertEqual(ctx.exception.deleted["routers"], [])
+        self.assertEqual(ctx.exception.deleted["networks"], ["bench-nat-noip-1a2b3c4d"])
+        self.assertEqual([cmd[1] for cmd in commands_run if "list" in cmd], ["container"] + ["compute"] * 8 + ["monitoring"])
 
 
 class SweepPoolTest(unittest.TestCase):
