@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sweep leftover GKE clusters, Compute load-balancing objects, networks, subnets, addresses and alert policies planted by killed bench runs.
+"""Sweep leftover GKE clusters, Compute load-balancing objects, Cloud Routers, networks, subnets, addresses and alert policies planted by killed bench runs.
 
 A bench stack that plants project-level Compute resources (such as
 prebuilt subnet exhaustion stacks) creates a VPC network, subnet,
@@ -26,7 +26,8 @@ kinds a PSC or cluster fixture plants (bench/README.md fixture rule 8):
 GKE clusters labelled `managed-by=kube-agents-bench`, and forwarding
 rules, service attachments, backend services and health checks that carry
 the description prefix (a forwarding rule may carry the label instead;
-it takes both). In `--project` mode, it
+it takes both), and the Cloud Routers a NAT fixture plants, which carry
+the prefix and take no labels. In `--project` mode, it
 acquires the named project from Boskos out of `free` into `cleaning` and refuses
 if it is leased, busy, or not registered there, ensuring active evaluation runs are not swept. Gating is
 rooted on the VPC network: plant networks older than `max_age_hours` (default: 4 hours,
@@ -43,11 +44,12 @@ Deletion order is strictly dependency-ordered; each link holds the next:
 4. Producer forwarding rules (hold the backend service).
 5. Backend services (hold their health checks).
 6. Health checks.
-7. Addresses (releasing in-use IP reservations on the subnet).
-8. Subnets (removing the subnet from the VPC).
-9. Networks (deleting the empty VPC).
+7. Routers (a router holds its network, and deleting one deletes its NATs).
+8. Addresses (releasing in-use IP reservations on the subnet).
+9. Subnets (removing the subnet from the VPC).
+10. Networks (deleting the empty VPC).
 
-A refused list of one of the kinds in steps 1 to 6 is recorded as that
+A refused list of one of the kinds in steps 1 to 7 is recorded as that
 kind's failure and the sweep goes on, so a project whose sweeper role lags
 the code still gets the rest of its sweep before the run fails it. Not
 swept, so named here: a forwarding rule's target proxy and URL map (no
@@ -102,6 +104,7 @@ KIND_FORWARDING_RULES = "forwarding_rules"
 KIND_SERVICE_ATTACHMENTS = "service_attachments"
 KIND_BACKEND_SERVICES = "backend_services"
 KIND_HEALTH_CHECKS = "health_checks"
+KIND_ROUTERS = "routers"
 KIND_ADDRESSES = "addresses"
 KIND_SUBNETS = "subnets"
 KIND_NETWORKS = "networks"
@@ -113,6 +116,7 @@ COMPUTE_CHAIN_KINDS = (
     (KIND_SERVICE_ATTACHMENTS, "service-attachments", "service attachment"),
     (KIND_BACKEND_SERVICES, "backend-services", "backend service"),
     (KIND_HEALTH_CHECKS, "health-checks", "health check"),
+    (KIND_ROUTERS, "routers", "router"),
 )
 # (key, the plural the summary lines print), in delete order.
 KIND_SUMMARY = (
@@ -121,13 +125,14 @@ KIND_SUMMARY = (
     (KIND_SERVICE_ATTACHMENTS, "service attachment(s)"),
     (KIND_BACKEND_SERVICES, "backend service(s)"),
     (KIND_HEALTH_CHECKS, "health check(s)"),
+    (KIND_ROUTERS, "router(s)"),
     (KIND_ADDRESSES, "address(es)"),
     (KIND_SUBNETS, "subnet(s)"),
     (KIND_NETWORKS, "network(s)"),
     (KIND_ALERT_POLICIES, "alert polic(y|ies)"),
 )
 KIND_KEYS = tuple(key for key, _ in KIND_SUMMARY)
-RULE_KIND, ATTACHMENT_KIND, BACKEND_KIND, CHECK_KIND = COMPUTE_CHAIN_KINDS
+RULE_KIND, ATTACHMENT_KIND, BACKEND_KIND, CHECK_KIND, ROUTER_KIND = COMPUTE_CHAIN_KINDS
 # The key under which sweep_project returns the node service accounts of the
 # clusters it deleted; not a count the report carries (see the docstring).
 ORPHANED_ACCOUNTS_KEY = "orphaned_service_accounts"
@@ -446,8 +451,9 @@ def sweep_project(
     checks. A chain object under a selected plant network (a rule's or a
     backend service's network, an attachment's producer rule, a backend
     service's health checks) goes with it, as a subnet does; one with no
-    plant parent is gated on its own creationTimestamp. A refused list of one
-    of these kinds is recorded as its failure and the sweep goes on.
+    plant parent is gated on its own creationTimestamp. Cloud Routers follow
+    the same rule, rooted on their network. A refused list of one of these
+    kinds is recorded as its failure and the sweep goes on.
 
     Deletes addresses next, then subnets, then networks, then the alert
     policies labelled managed-by=kube-agents-bench and older than
@@ -593,6 +599,10 @@ def sweep_project(
         {backend.get("name") for backend in plant_backends if backend.get("name")},
         max_age_hours, now)
 
+    raw_routers = chain_list(ROUTER_KIND[0], ROUTER_KIND[1])
+    routers_to_delete = select_chain(
+        raw_routers, ROUTER_KIND[2], network_of, selected_network_names, plant_network_names, max_age_hours, now)
+
     try:
         for cluster in clusters_to_delete:
             _delete_cluster(cluster, project, dry_run, runner, deleted, failed)
@@ -602,6 +612,7 @@ def sweep_project(
             (RULE_KIND, producer_rules),
             (BACKEND_KIND, backends_to_delete),
             (CHECK_KIND, checks_to_delete),
+            (ROUTER_KIND, routers_to_delete),
         )
         for (kind, noun, label), items in chain:
             for item in items:

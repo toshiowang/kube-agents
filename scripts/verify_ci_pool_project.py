@@ -1105,6 +1105,10 @@ COMPUTE_SWEEP_PERMISSIONS = frozenset({
     "compute.healthChecks.delete",
     "compute.regionHealthChecks.list",
     "compute.regionHealthChecks.delete",
+    # `gcloud compute routers list` (aggregated), and `routers delete
+    # --region`, which takes the router's NATs with it.
+    "compute.routers.list",
+    "compute.routers.delete",
 })
 
 # Every identity that leases a pool project and runs hack/ci-eval-pr.sh in it,
