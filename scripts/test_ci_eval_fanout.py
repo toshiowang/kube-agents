@@ -385,6 +385,7 @@ EVAL_CLUSTER_NAME=c; EVAL_DEFAULT_LOCATION=l; SEEDED_TASK_CLUSTER=; SEEDED_TASK_
             lifted_constant("EVAL_TIMING_FILE"),
             lifted_constant("EVAL_SHAPE_FILE"),
             lifted_constant("EVAL_RUN_TAG_FILE"),
+            lifted_constant("EVAL_BEGUN_FILE"),
             # The unit resolves the task file it hands the bench through
             # this helper (the inject lane's copy, or the file under
             # bench/tasks/); with no lane directory set it is the identity.
@@ -411,7 +412,8 @@ EVAL_CLUSTER_NAME=c; EVAL_DEFAULT_LOCATION=l; SEEDED_TASK_CLUSTER=; SEEDED_TASK_
         result = self.run_reps()
         self.assertEqual(result.stdout.count("FINISH_CASE"), 1, result.stdout + result.stderr)
         self.assertIn("FINISH_CASE case-x after rep 3", result.stdout)
-        self.assertIn("case-x.rep1.end case-x.rep1.start case-x.rep2.dir", result.stdout)
+        # Each repetition's start marker stays beside its state files.
+        self.assertIn("case-x.rep1.begun case-x.rep1.dir case-x.rep1.end case-x.rep1.start case-x.rep2.begun", result.stdout)
         # Graded after its own `finished` line, so the log keeps its markers timely.
         self.assertLess(result.stdout.index("finished case-x rep 3"), result.stdout.index("FINISH_CASE"))
 
@@ -880,6 +882,7 @@ class StateLockTest(unittest.TestCase):
                 lifted_constant("EVAL_TIMING_FILE"),
                 lifted_constant("EVAL_SHAPE_FILE"),
                 lifted_constant("EVAL_RUN_TAG_FILE"),
+                lifted_constant("EVAL_BEGUN_FILE"),
                 lifted("unit_task_path"),
                 lifted("finished_rep_count"),
                 lifted("case_repetitions"),
@@ -926,6 +929,7 @@ class StateLockTest(unittest.TestCase):
                 lifted_constant("EVAL_TIMING_FILE"),
                 lifted_constant("EVAL_SHAPE_FILE"),
                 lifted_constant("EVAL_RUN_TAG_FILE"),
+                lifted_constant("EVAL_BEGUN_FILE"),
                 lifted("unit_task_path"),
                 lifted("finished_rep_count"),
                 lifted("case_repetitions"),
@@ -1027,6 +1031,7 @@ class StateLockTest(unittest.TestCase):
                 lifted_constant("EVAL_TIMING_FILE"),
                 lifted_constant("EVAL_SHAPE_FILE"),
                 lifted_constant("EVAL_RUN_TAG_FILE"),
+                lifted_constant("EVAL_BEGUN_FILE"),
                 lifted("unit_task_path"),
                 lifted("finished_rep_count"),
                 lifted("case_repetitions"),
@@ -1090,6 +1095,7 @@ class StateLockTest(unittest.TestCase):
                 lifted_constant("EVAL_TIMING_FILE"),
                 lifted_constant("EVAL_SHAPE_FILE"),
                 lifted_constant("EVAL_RUN_TAG_FILE"),
+                lifted_constant("EVAL_BEGUN_FILE"),
                 lifted("unit_task_path"),
                 lifted("finished_rep_count"),
                 lifted("case_repetitions"),

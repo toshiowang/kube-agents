@@ -1184,7 +1184,12 @@ fan-out, as before. `bench-gate record --recorded-manifest` (the `baseline-recor
 keeps that pass from appending a case twice, and the EXIT trap's `report_partial_verdict` tables the
 graded cases into `eval-verdict.md` under a PARTIAL banner and prints a cut-off line that is
 deliberately not a verdict line, so the Nightly report counts the cases and still calls the night
-truncated. The presubmit grades per case too and gets the same table on a deadline kill, holding
+truncated. The same report lists every case without its grading in `eval-unfinished-cases.json`
+(`record_unfinished_cases`): per repetition, in flight with the seconds it had run, not started, or
+ended and not graded. It keeps the log so far of each repetition in flight
+(`eval_<case>_rep<n>.unfinished.log`), which a repetition otherwise copies only when it ends, and
+adds the counts to the banner's note; the job log gets the counts alone. The presubmit grades per
+case too and gets the same table on a deadline kill, holding
 the cases graded before the SIGTERM: on a presubmit or batch run the TERM trap stops the stackless
 units, drops a cancellation marker under STATE_DIR so in-flight stack units skip judge scoring,
 and scales LiteLLM to zero at once, since a cancelled run's verdict is discarded. Its store

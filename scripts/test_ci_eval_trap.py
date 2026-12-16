@@ -12,6 +12,7 @@ for `set +e`, so it fails if the guard is removed OR if a later edit
 reintroduces an errexit-fatal command ahead of the dumper.
 """
 
+import json
 import pathlib
 import re
 import signal
@@ -39,6 +40,21 @@ def trap_body() -> str:
     if match is None:  # pragma: no cover - a rename should say so loudly
         raise AssertionError(f"{TRAP}() not found in {SCRIPT}")
     return match.group(0)
+
+
+def lifted_function(name: str) -> str:
+    """A top-level shell function as written, lifted from the script."""
+    src = SCRIPT.read_text(encoding="utf-8")
+    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}$", src, re.S | re.M)
+    if match is None:  # pragma: no cover - a rename should say so loudly
+        raise AssertionError(f"{name}() not found in {SCRIPT}")
+    return match.group(0)
+
+
+def unfinished_constants(src: str) -> str:
+    """The `readonly` lines record_unfinished_cases reads, as written: a
+    stub would hide a rename."""
+    return "\n".join(re.findall(r"^readonly EVAL_(?:BEGUN_FILE|UNFINISHED_[A-Z_]+|MS_PER_SECOND)=.*$", src, re.M))
 
 
 def run_trap(exit_code: int) -> subprocess.CompletedProcess:
@@ -245,6 +261,13 @@ class CutOffReportTest(unittest.TestCase):
             [
                 "set -uo pipefail",
                 self.lifted(),
+                # The cases it does not table are listed by the real helper,
+                # with the clock, the repetition count and the log directory it reads.
+                unfinished_constants(SCRIPT.read_text(encoding="utf-8")),
+                lifted_function("record_unfinished_cases"),
+                "_now_ms() { echo 1700000100000; }",
+                "case_repetitions() { echo 1; }",
+                f'EVAL_LOG_DIR="{tmp}/logs"; mkdir -p "${{EVAL_LOG_DIR}}"',
                 # The fake bench-gate: records its arguments and writes the table.
                 f'uv() {{ printf "%s\\n" "$@" > "{capture}"; echo "| table |"; : > "${{ARTIFACT_DIR}}/eval-verdict.md"; }}',
                 f'BENCH_DIR="{tmp}"',
@@ -282,6 +305,14 @@ class CutOffReportTest(unittest.TestCase):
         self.assertEqual(args.count("--case-result"), 1)
         self.assertTrue(args[args.index("--case-result") + 1].endswith("/case-case-a.json"))
         self.assertIn("1 of 3 cases had every repetition graded by then", args[args.index("--partial") + 1])
+        # The cases it did not table are counted in the same note, with where they are listed.
+        self.assertTrue(
+            args[args.index("--partial") + 1].endswith(
+                "; of the rest, 0 in flight, 2 not started, 0 run in part or waiting for their grading"
+                " (eval-unfinished-cases.json)"
+            ),
+            args[args.index("--partial") + 1],
+        )
         self.assertTrue(args[args.index("--markdown-out") + 1].endswith("/eval-verdict.md"))
         self.assertTrue(args[args.index("--json-out") + 1].endswith("/eval-verdict.json"))
         # The suite's own stdout (the markdown) stays out of the job log.
@@ -308,6 +339,8 @@ class CutOffReportTest(unittest.TestCase):
         result, capture = self.run_report("")
         self.assertIn("Eval ended before its verdict with no case fully graded (3 in the matrix)", result.stdout)
         self.assertFalse(capture.exists())
+        # A night that graded nothing still says how far its cases got.
+        self.assertIn("Unfinished cases: 3 not graded (0 in flight, 3 not started,", result.stdout)
 
     def test_a_failed_suite_is_a_warning_not_a_lost_line(self):
         result, _ = self.run_report(self.GRADED_ONE + "\nuv() { return 1; }")
@@ -478,6 +511,205 @@ class CancelStopsModelCallsTest(unittest.TestCase):
             '      || FANOUT_STACKLESS_UNIT_PIDS="${FANOUT_STACKLESS_UNIT_PIDS:-} $!"',
             body[launch:],
         )
+
+
+class UnfinishedCasesTest(unittest.TestCase):
+    """record_unfinished_cases lists the cases a run did not finish.
+
+    A run that ends before its verdict tables its graded cases
+    (report_partial_verdict). Every other case used to leave no line, and a
+    repetition in flight lost its log, which run_one_unit copies only when
+    the repetition ends. The record names each such case with one of three
+    words per repetition and the seconds a repetition in flight had run, and
+    keeps that repetition's log so far. The job log gets the counts alone.
+    """
+
+    src = SCRIPT.read_text(encoding="utf-8")
+    NOW_MS = 1_700_000_100_000
+    # 60 seconds before NOW_MS.
+    BEGUN_MS = 1_700_000_040_000
+    ELAPSED_S = 60
+
+    MIXED = "\n".join(
+        [
+            # Graded, with its JSON: finished, so not listed.
+            ': > "${STATE_DIR}/case-a.graded"; echo "{}" > "${ARTIFACT_DIR}/case-case-a.json"',
+            # One repetition ended, the other in flight with a log so far.
+            ': > "${STATE_DIR}/case-b.rep1.end"',
+            f'echo {BEGUN_MS} > "${{STATE_DIR}}/case-b.rep2.begun"',
+            'echo "turn 1" > "${EVAL_LOG_DIR}/eval_case-b_rep2.log"',
+            # case-c left nothing: not started.
+            # Both repetitions ended and the sentinel landed, but not the
+            # JSON: still waiting for its grading.
+            ': > "${STATE_DIR}/case-d.rep1.end"; : > "${STATE_DIR}/case-d.rep2.end"; : > "${STATE_DIR}/case-d.graded"',
+            'echo "done" > "${EVAL_LOG_DIR}/eval_case-d_rep1.log"',
+        ]
+    )
+
+    def lifted(self) -> str:
+        match = re.search(r"^record_unfinished_cases\(\) \{\n.*?^\}$", self.src, re.S | re.M)
+        if match is None:  # pragma: no cover
+            raise AssertionError(f"record_unfinished_cases() not found in {SCRIPT}")
+        return match.group(0)
+
+    def constants(self) -> str:
+        return unfinished_constants(self.src)
+
+    def run_record(self, setup: str) -> tuple[subprocess.CompletedProcess, pathlib.Path]:
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        script = "\n".join(
+            [
+                "set -uo pipefail",
+                self.constants(),
+                self.lifted(),
+                f"_now_ms() {{ echo {self.NOW_MS}; }}",
+                "case_repetitions() { echo 2; }",
+                f'STATE_DIR="{tmp}/state"; mkdir -p "${{STATE_DIR}}"',
+                f'ARTIFACT_DIR="{tmp}/artifacts"; mkdir -p "${{ARTIFACT_DIR}}"',
+                f'EVAL_LOG_DIR="{tmp}/logs"; mkdir -p "${{EVAL_LOG_DIR}}"',
+                "TASK_NAMES=(case-a case-b case-c case-d)",
+                setup,
+                "record_unfinished_cases",
+                'echo "SUMMARY=${EVAL_UNFINISHED_SUMMARY}"',
+            ]
+        )
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+        return result, tmp / "artifacts"
+
+    def record(self, artifacts: pathlib.Path) -> dict:
+        return json.loads((artifacts / "eval-unfinished-cases.json").read_text(encoding="utf-8"))
+
+    def test_it_lists_each_unfinished_case_with_how_far_it_got(self):
+        result, artifacts = self.run_record(self.MIXED)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(
+            self.record(artifacts),
+            {
+                "written_at_ms": self.NOW_MS,
+                "cases": [
+                    {
+                        "case": "case-b",
+                        "repetitions": [
+                            {"rep": 1, "state": "ended, not graded"},
+                            {"rep": 2, "state": "in flight", "elapsed_seconds": self.ELAPSED_S},
+                        ],
+                    },
+                    {
+                        "case": "case-c",
+                        "repetitions": [
+                            {"rep": 1, "state": "not started"},
+                            {"rep": 2, "state": "not started"},
+                        ],
+                    },
+                    {
+                        "case": "case-d",
+                        "repetitions": [
+                            {"rep": 1, "state": "ended, not graded"},
+                            {"rep": 2, "state": "ended, not graded"},
+                        ],
+                    },
+                ],
+            },
+        )
+
+    def test_the_job_log_gets_the_counts_and_no_case_name(self):
+        result, artifacts = self.run_record(self.MIXED)
+        counts = "1 in flight, 1 not started, 1 run in part or waiting for their grading"
+        self.assertIn(
+            f"Unfinished cases: 3 not graded ({counts}); listed in {artifacts}/eval-unfinished-cases.json ===",
+            result.stdout,
+        )
+        # The same counts reach the partial table's note through this variable.
+        self.assertIn(f"SUMMARY={counts}\n", result.stdout)
+        # Deck streams the job log of a public repository to anyone.
+        self.assertNotIn("case-", result.stdout.replace("eval-unfinished-cases.json", ""))
+
+    def test_the_line_is_not_a_verdict_line(self):
+        result, _ = self.run_record(self.MIXED)
+        line = [l for l in result.stdout.splitlines() if "Unfinished cases" in l][0]
+        self.assertIsNone(collect.parse_build_log(line)["eval_verdict"])
+        self.assertTrue(line.startswith("==="), "a header, so it closes any open grading block")
+
+    def test_the_log_of_a_repetition_in_flight_is_kept(self):
+        _, artifacts = self.run_record(self.MIXED)
+        kept = sorted(p.name for p in artifacts.glob("*.log"))
+        # Only the repetition in flight: an ended one copied its own log.
+        self.assertEqual(kept, ["eval_case-b_rep2.unfinished.log"])
+        self.assertEqual((artifacts / kept[0]).read_text(encoding="utf-8"), "turn 1\n")
+
+    def test_a_repetition_in_flight_with_no_log_yet_is_still_listed(self):
+        result, artifacts = self.run_record(f'echo {self.BEGUN_MS} > "${{STATE_DIR}}/case-c.rep1.begun"')
+        self.assertEqual(result.stderr, "")
+        case_c = [c for c in self.record(artifacts)["cases"] if c["case"] == "case-c"][0]
+        self.assertEqual(case_c["repetitions"][0], {"rep": 1, "state": "in flight", "elapsed_seconds": self.ELAPSED_S})
+        self.assertEqual(list(artifacts.glob("*.log")), [])
+
+    def test_a_marker_that_holds_no_time_gives_no_seconds(self):
+        for content in ("", "soon", "12 34"):
+            with self.subTest(content=content):
+                result, artifacts = self.run_record(f'printf "%s\\n" "{content}" > "${{STATE_DIR}}/case-c.rep2.begun"')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                case_c = [c for c in self.record(artifacts)["cases"] if c["case"] == "case-c"][0]
+                self.assertEqual(case_c["repetitions"][1], {"rep": 2, "state": "in flight"})
+
+    def test_a_clock_that_cannot_be_read_gives_no_seconds(self):
+        result, artifacts = self.run_record(self.MIXED + "\n_now_ms() { return 1; }")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = self.record(artifacts)
+        self.assertIsNone(record["written_at_ms"])
+        self.assertEqual(record["cases"][0]["repetitions"][1], {"rep": 2, "state": "in flight"})
+
+    def test_it_is_quiet_when_every_case_is_graded(self):
+        graded = "\n".join(
+            f': > "${{STATE_DIR}}/{name}.graded"; echo "{{}}" > "${{ARTIFACT_DIR}}/case-{name}.json"'
+            for name in ("case-a", "case-b", "case-c", "case-d")
+        )
+        result, artifacts = self.run_record(graded)
+        self.assertEqual(result.stdout, "SUMMARY=\n")
+        self.assertFalse((artifacts / "eval-unfinished-cases.json").exists())
+
+    def test_it_is_quiet_when_the_run_wrote_its_own_verdict(self):
+        result, artifacts = self.run_record(self.MIXED + "\nEVAL_SUITE_REACHED=1")
+        self.assertEqual(result.stdout, "SUMMARY=\n")
+        self.assertFalse((artifacts / "eval-unfinished-cases.json").exists())
+
+    def test_it_is_quiet_before_the_fan_out_exists(self):
+        result, artifacts = self.run_record("unset STATE_DIR")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "SUMMARY=\n")
+        self.assertFalse((artifacts / "eval-unfinished-cases.json").exists())
+
+    def test_a_summary_left_by_an_earlier_call_is_cleared(self):
+        result, _ = self.run_record('EVAL_UNFINISHED_SUMMARY="stale"\nEVAL_SUITE_REACHED=1')
+        self.assertEqual(result.stdout, "SUMMARY=\n")
+
+    def test_a_record_that_cannot_be_written_is_a_warning_and_the_counts_stay(self):
+        result, artifacts = self.run_record(self.MIXED + "\npython3() { return 1; }")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WARNING: the unfinished cases could not be written", result.stdout)
+        self.assertIn("Unfinished cases: 3 not graded", result.stdout)
+        self.assertFalse((artifacts / "eval-unfinished-cases.json").exists())
+
+    def test_a_repetition_marks_its_start_before_its_devops_bench(self):
+        """The marker is what tells a repetition in flight from one not
+        started; written after the run it would say nothing at a cut-off."""
+        match = re.search(r"^run_one_unit\(\) \{[^\n]*\n.*?^\}$", self.src, re.S | re.M)
+        self.assertIsNotNone(match)
+        unit = match.group(0)
+        start = unit.index('start="$(_now_ms)"')
+        marker = unit.index('> "${STATE_DIR}/${name}.rep${rep}.${EVAL_BEGUN_FILE}" || true')
+        bench = unit.index("uv run devops-bench")
+        self.assertLess(start, marker)
+        self.assertLess(marker, bench)
+
+    def test_the_cut_off_report_calls_it_before_it_can_return(self):
+        """Nothing graded is the night a slow model gives; the record has to
+        be written on it, so the call sits ahead of that return."""
+        match = re.search(r"^report_partial_verdict\(\) \{\n.*?^\}$", self.src, re.S | re.M)
+        self.assertIsNotNone(match)
+        body = match.group(0)
+        self.assertLess(body.index("  record_unfinished_cases\n"), body.index('if [ "${graded}" -eq 0 ]; then'))
 
 
 if __name__ == "__main__":

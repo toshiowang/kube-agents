@@ -191,6 +191,21 @@ readonly EVAL_SHAPE_FILE="shape.json"
 readonly EVAL_RUN_TAG_FILE="eval_run.json"
 # The record's status: what the harness writes for a run that did not succeed.
 readonly EVAL_NOT_RUN_STATUS="failed"
+# What a run that ends before its verdict keeps about the cases it did not
+# finish (record_unfinished_cases, called by the EXIT trap's cut-off report):
+# the marker a repetition writes under STATE_DIR when its devops-bench starts
+# (its start in epoch milliseconds, beside the state files it writes when it
+# ends); the artifact that lists every case without its grading; the three
+# words a repetition is listed under; and the suffix under which the log so
+# far of a repetition in flight is kept (one that still finishes in Prow's
+# grace period copies its whole log under the usual name as well).
+readonly EVAL_BEGUN_FILE="begun"
+readonly EVAL_UNFINISHED_CASES_FILE="eval-unfinished-cases.json"
+readonly EVAL_UNFINISHED_IN_FLIGHT="in flight"
+readonly EVAL_UNFINISHED_NOT_STARTED="not started"
+readonly EVAL_UNFINISHED_ENDED="ended, not graded"
+readonly EVAL_UNFINISHED_LOG_SUFFIX="unfinished.log"
+readonly EVAL_MS_PER_SECOND=1000
 # Where each unit writes a repetition's log (run_one_unit) and grading reads it
 # back (analyze_eval_phases). CI keeps /tmp. A run that shares the machine with
 # other runs sets a private directory: the tests point it at a mktemp -d. It is
@@ -905,9 +920,14 @@ if not json.load(open(sys.argv[1], encoding=\"utf-8\")).get(\"runs\"):
 # (EVAL_SUITE_REACHED), when it died before the fan-out existed, and when no
 # case had every repetition graded; never fatal, and its stdout is the
 # markdown already in eval-verdict.md, so only its warnings reach the log.
+# The cases it does not table are listed first, by record_unfinished_cases
+# below, which also runs when no case was graded.
 report_partial_verdict() {
   [ -z "${EVAL_SUITE_REACHED:-}" ] || return 0
   [ -n "${STATE_DIR:-}" ] && [ -d "${STATE_DIR}" ] && [ -n "${ARTIFACT_DIR:-}" ] || return 0
+  # First: it is quick, it has something to say when no case was graded,
+  # and its counts go into the note below.
+  record_unfinished_cases
   local name total=0 graded=0 recorded=0 partial_args=()
   for name in ${TASK_NAMES[@]+"${TASK_NAMES[@]}"}; do
     total=$((total + 1))
@@ -924,7 +944,7 @@ report_partial_verdict() {
     recorded="$(grep -c . "${EVAL_RECORDED_MANIFEST}" 2>/dev/null || true)"
     recorded="${recorded:-0}"
   fi
-  local note="this run ended before its verdict (a deadline, or an error after the fan-out began); ${graded} of ${total} cases had every repetition graded by then"
+  local note="this run ended before its verdict (a deadline, or an error after the fan-out began); ${graded} of ${total} cases had every repetition graded by then${EVAL_UNFINISHED_SUMMARY:+; of the rest, ${EVAL_UNFINISHED_SUMMARY} (${EVAL_UNFINISHED_CASES_FILE})}"
   local suite_status=0
   (cd "${BENCH_DIR}" && uv run bench-gate suite \
     "${partial_args[@]}" \
@@ -936,6 +956,89 @@ report_partial_verdict() {
   [ -f "${ARTIFACT_DIR}/eval-verdict.md" ] || \
     echo "WARNING: the partial verdict table could not be written (bench-gate suite --partial exited ${suite_status}); the graded cases are still in ${EVAL_GRADING_LOG_FILE} and in case-*.json."
   echo "=== [$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Eval ended before its verdict: ${graded} of ${total} cases graded, ${recorded} recorded to the baseline store; partial table in ${ARTIFACT_DIR}/eval-verdict.md ==="
+}
+
+# ─── The unfinished cases ────────────────────────────────────────────────────
+# What the partial table cannot say: which cases the run did not finish, and
+# how far each one got. A deadline that arrived mid-list left those cases with
+# no line anywhere, and a repetition in flight lost its log too (run_one_unit
+# copies it only when the repetition ends), so a run cut off because the model
+# was slow kept nothing about the cases that were slow. For every case without
+# its grading this writes, per repetition:
+#   - EVAL_UNFINISHED_ENDED: its state files landed, and the case was waiting
+#     for its other repetitions or for its grading;
+#   - EVAL_UNFINISHED_IN_FLIGHT, with the seconds since its devops-bench
+#     started, and keeps its log so far under EVAL_UNFINISHED_LOG_SUFFIX;
+#   - EVAL_UNFINISHED_NOT_STARTED: still queued, or waiting on a lock.
+# A snapshot at the exit, not a verdict: on a main-branch run a repetition in
+# flight runs on through Prow's grace period and may still finish and grade
+# its case, which then has its case-<name>.json as well. The artifact holds
+# case names, the three words and seconds, nothing from inside a record; the
+# job log gets the counts alone, and EVAL_UNFINISHED_SUMMARY carries them to
+# the partial table's note. Guarded like report_partial_verdict, quiet when
+# every case is graded, never fatal.
+record_unfinished_cases() {
+  EVAL_UNFINISHED_SUMMARY=""
+  [ -z "${EVAL_SUITE_REACHED:-}" ] || return 0
+  [ -n "${STATE_DIR:-}" ] && [ -d "${STATE_DIR}" ] && [ -n "${ARTIFACT_DIR:-}" ] || return 0
+  local name rep reps begun now state elapsed touched flying rows=""
+  local cases=0 in_flight=0 not_started=0 other=0
+  now="$(_now_ms 2>/dev/null)" || now=""
+  for name in ${TASK_NAMES[@]+"${TASK_NAMES[@]}"}; do
+    if [ -f "${STATE_DIR}/${name}.graded" ] && [ -f "${ARTIFACT_DIR}/case-${name}.json" ]; then
+      continue
+    fi
+    cases=$((cases + 1))
+    touched=""
+    flying=""
+    reps="$(case_repetitions "${name}" 2>/dev/null)" || reps=""
+    for rep in $(seq 1 "${reps:-1}"); do
+      elapsed=""
+      if [ -e "${STATE_DIR}/${name}.rep${rep}.end" ]; then
+        state="${EVAL_UNFINISHED_ENDED}"
+        touched=1
+      elif [ -e "${STATE_DIR}/${name}.rep${rep}.${EVAL_BEGUN_FILE}" ]; then
+        state="${EVAL_UNFINISHED_IN_FLIGHT}"
+        touched=1
+        flying=1
+        begun="$(cat "${STATE_DIR}/${name}.rep${rep}.${EVAL_BEGUN_FILE}" 2>/dev/null || true)"
+        case "${begun}:${now}" in
+          *[!0-9:]* | :* | *:) ;;
+          *) elapsed=$(((now - begun) / EVAL_MS_PER_SECOND)) ;;
+        esac
+        cp "${EVAL_LOG_DIR}/eval_${name}_rep${rep}.log" "${ARTIFACT_DIR}/eval_${name}_rep${rep}.${EVAL_UNFINISHED_LOG_SUFFIX}" 2>/dev/null || true
+      else
+        state="${EVAL_UNFINISHED_NOT_STARTED}"
+      fi
+      rows+="${name}"$'\t'"${rep}"$'\t'"${state}"$'\t'"${elapsed}"$'\n'
+    done
+    if [ -n "${flying}" ]; then
+      in_flight=$((in_flight + 1))
+    elif [ -z "${touched}" ]; then
+      not_started=$((not_started + 1))
+    else
+      other=$((other + 1))
+    fi
+  done
+  [ "${cases}" -gt 0 ] || return 0
+  EVAL_UNFINISHED_SUMMARY="${in_flight} in flight, ${not_started} not started, ${other} run in part or waiting for their grading"
+  printf '%s' "${rows}" | EVAL_UNFINISHED_WRITTEN_MS="${now}" python3 -c '
+import json, os, sys
+cases = {}
+for line in sys.stdin.read().splitlines():
+    name, rep, state, elapsed = line.split("\t")
+    entry = dict(rep=int(rep), state=state)
+    if elapsed:
+        entry["elapsed_seconds"] = int(elapsed)
+    cases.setdefault(name, []).append(entry)
+written = os.environ.get("EVAL_UNFINISHED_WRITTEN_MS", "")
+record = dict(written_at_ms=int(written) if written.isdigit() else None, cases=[dict(case=name, repetitions=reps) for name, reps in cases.items()])
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    json.dump(record, fh, indent=2)
+    fh.write("\n")
+' "${ARTIFACT_DIR}/${EVAL_UNFINISHED_CASES_FILE}" 2>/dev/null || \
+    echo "WARNING: the unfinished cases could not be written to ${ARTIFACT_DIR}/${EVAL_UNFINISHED_CASES_FILE}; the counts below still hold."
+  echo "=== [$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Unfinished cases: ${cases} not graded (${EVAL_UNFINISHED_SUMMARY}); listed in ${ARTIFACT_DIR}/${EVAL_UNFINISHED_CASES_FILE} ==="
 }
 
 # Print the profile on every exit — success, gate failure, or a set -e death —
@@ -6210,6 +6313,10 @@ run_one_unit() { # <task-path> <task-name> <rep> <reuse:true|empty> <has-stack:t
   local token_file="${STATE_DIR}/${name}.rep${rep}.ledger-token"
   start_ledger_token_renewal "${name} rep ${rep}" "${token_file}"
   start="$(_now_ms)"
+  # From here until its .end state file lands this repetition is in flight:
+  # a run that ends before its verdict lists it so, with its seconds
+  # (record_unfinished_cases). Best effort, like the state files' readers.
+  printf '%s\n' "${start}" > "${STATE_DIR}/${name}.rep${rep}.${EVAL_BEGUN_FILE}" || true
   (cd "${BENCH_DIR}" && KUBE_AGENTS_TIMING_FILE="${timing}" KUBE_AGENTS_SHAPE_FILE="${shape}" KUBE_AGENTS_EVAL_RUN_FILE="${eval_run}" uv run devops-bench "${run_task}" --agent-type kubeagents 2>&1 | _ts_lines > "${log}") || true
   end="$(_now_ms)"
   stop_ledger_token_renewal "${token_file}"
