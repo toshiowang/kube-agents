@@ -132,9 +132,9 @@ verification_spec:
   # - a call that the shell reader refuses in part (an open quote, a
   #   redirect with no target) is read up to that part; when the part has
   #   the words of a forbidden run (`gcloud`, and a word for each pattern)
-  #   the check is an `error`, not a pass, unless it is a typed call held
-  #   whole whose last line has a quote that does not close (no heredoc or
-  #   `$'...'`): bash refuses that line, so nothing on it ran. A long
+  #   the check is an `error`, not a pass (the one exception, a typed call
+  #   that bash refused whole for an open quote, and its conditions are in
+  #   docs/designs/bench-case-format.md's `worker_commands` entry). A long
   #   command that the capture clipped is read as if its open quote
   #   closed at the cut, and a write in
   #   the tail that the clip removed passes (bench/tests/test_verifiers.py
