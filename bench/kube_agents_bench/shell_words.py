@@ -185,6 +185,9 @@ _READ_BACK_RE = re.compile(r"\$(?:_(?![A-Za-z0-9_])|\{_(?![A-Za-z0-9_])|\{!)")
 # `${!X:=…}`), so it is refused rather than parsed.
 _BRACED_EXPANSION_OPEN = "${"
 _PLAIN_BRACED_EXPANSION_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?:\}|:?-)")
+# What ``shlex`` raises on a quote that does not close: the one refusal that bash refuses too,
+# whole, at the command it opens in (:func:`_open_quote_tail`).
+_OPEN_QUOTE_ERROR_TEXT = "No closing quotation"
 
 
 class ShellReadLimitError(ValueError):
@@ -1047,10 +1050,47 @@ def _shell_argvs_and_unread(command: str) -> tuple[list[list[str]], list[str]]:
     a command that the reader refuses (quotes that do not balance, a redirect with no target,
     a substitution that does not close in a line with a heredoc or an ANSI-C quote) with each
     command after it, at the top of the call and in each command line inside it. The reader
-    cannot tell if bash refuses such a part too, so it does not say that nothing ran there."""
+    cannot tell from the text alone if bash refuses such a part too, so it does not say that
+    nothing ran there. A caller that knows the text is what bash was handed can ask
+    :func:`_open_quote_tail` for the one part that bash refuses as well."""
     unread: list[str] = []
     argvs = _shell_argvs(command, _unread=unread)
     return argvs, unread
+
+
+def _open_quote_tail(command: str) -> str | None:
+    """The part of a call that the reader leaves unread at its top level
+    (:func:`_shell_argvs_and_unread`) when the reader refuses it only because a quote opens and
+    does not close, or None. bash parses a complete command before it runs any of it, and a quote
+    that does not close runs to the end of the text, so bash refuses that command whole (``unexpected
+    EOF while looking for matching quote``) and runs nothing from it on; the commands before it
+    run. None, so that the caller keeps the part unread, for any other cause (a redirect with no
+    target, a substitution that does not close) and for a call with a heredoc or ANSI-C quote
+    operator, where the reader's quote model and bash's can differ. The text is the call as bash
+    is handed it: a rendered log row or a clipped head is not, and the caller decides that."""
+    if _HEREDOC_OPERATOR in command or _ANSI_C_QUOTE_OPENER in command:
+        return None
+    commands, special, open_from = _commands_in_turn(command)
+    if special or open_from is not None:
+        return None
+    for index, line in enumerate(commands):
+        stripped = _read_shell_line(line)[0]
+        if not stripped.strip():
+            continue
+        lexer = shlex.shlex(stripped, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            list(lexer)
+        except ValueError as refusal:
+            # An open quote runs to the end, so the refused command is the call's last.
+            if str(refusal) == _OPEN_QUOTE_ERROR_TEXT and index == len(commands) - 1:
+                return _SHELL_LINE_END.join(commands[index:])
+            return None
+        if not _shell_words_and_spans(line)[0]:
+            # Refused for another cause.
+            return None
+    return None
 
 
 def _shell_argvs_first_read(command: str) -> list[list[str]]:

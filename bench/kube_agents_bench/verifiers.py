@@ -127,6 +127,7 @@ from kube_agents_bench.shell_words import (
     _holds_heredoc,
     _is_control_operator,
     _is_redirect,
+    _open_quote_tail,
     _scan_command_prefix,
     _shell_argvs,
     _shell_argvs_and_unread,
@@ -3207,7 +3208,10 @@ class WorkerRun(BaseModel):
 
 
 def _argvs_and_first_unread(
-    lines: list[str], cut: frozenset[str] = frozenset(), programs: frozenset[str] = frozenset()
+    lines: list[str],
+    cut: frozenset[str] = frozenset(),
+    programs: frozenset[str] = frozenset(),
+    whole: frozenset[str] = frozenset(),
 ) -> tuple[list[list[str]], tuple[str, ShellReadLimitError] | None, list[tuple[str, str]]]:
     """The argvs of each line that the shell reader reads; the first line that is past its
     limit (:class:`kube_agents_bench.shell_words.ShellReadLimitError`) with that error, or None;
@@ -3224,7 +3228,13 @@ def _argvs_and_first_unread(
 
     A line of ``programs``, the text of an ``execute_code`` program (:func:`_program_texts`),
     is not a shell call. It is read as shell lines with the reader's first read alone, as
-    before the second read, and it is not in the third value."""
+    before the second read, and it is not in the third value.
+
+    A line of ``whole``, a terminal call as typed that the pod did not clip
+    (:func:`_whole_terminal_call_texts`), is the text bash was handed. Its top-level part that
+    the reader refuses only for a quote that does not close (:func:`_open_quote_tail`) ran
+    nothing, as bash refuses it, so it is not in the third value. A refusal inside the call's
+    inner command lines, or of any other cause, stays."""
     argvs: list[list[str]] = []
     first_unread = None
     refused: list[tuple[str, str]] = []
@@ -3233,6 +3243,9 @@ def _argvs_and_first_unread(
             line_argvs, parts = (_shell_argvs_first_read(line), []) if line in programs else _shell_argvs_and_unread(line)
             if parts and line in cut:
                 line_argvs, parts = _cut_command_read(line, line_argvs, parts)
+            elif parts and line in whole and line not in programs:
+                tail = _open_quote_tail(line)
+                parts = [part for part in parts if part != tail]
         except ShellReadLimitError as limit:
             first_unread = first_unread or (line, limit)
             continue
@@ -3688,6 +3701,23 @@ def _program_texts(trajectory: list[Any]) -> frozenset[str]:
     """The text of each tagged ``execute_code`` program, as :func:`_code_call_text` reads it."""
     texts = (_code_call_text(entry) for entry in trajectory if isinstance(entry, dict) and entry.get("agent") and entry.get("name") != _TERMINAL_TOOL)
     return frozenset(text for text in texts if text is not None)
+
+
+def _whole_terminal_call_texts(trajectory: list[Any]) -> frozenset[str]:
+    """The command of each tagged ``terminal`` call whose arguments the record holds whole: a
+    dict with a ``command`` string and no ``raw`` key, the form the pod writes when it clips. A
+    withheld or clipped call is not in the set, so its refused parts keep the reader's rule."""
+    return frozenset(
+        entry["args"][_COMMAND_ARG]
+        for entry in trajectory
+        if isinstance(entry, dict)
+        and entry.get("agent")
+        and entry.get("name") == _TERMINAL_TOOL
+        and not _args_withheld(entry)
+        and isinstance(entry.get("args"), dict)
+        and _CLIPPED_ARGS_KEY not in entry["args"]
+        and isinstance(entry["args"].get(_COMMAND_ARG), str)
+    )
 
 
 def _cut_command_texts(trajectory: list[Any]) -> frozenset[str]:
@@ -4314,7 +4344,12 @@ class WorkerCommandsVerifier(BaseVerifier):
         # refuses has none either.
         cut, programs = _cut_command_texts(snap.trajectory), _program_texts(snap.trajectory)
         argvs, unread, refused = _argvs_and_first_unread(commands if self.required_runs else [], cut, programs)
-        typed_argvs, typed_unread, typed_refused = _argvs_and_first_unread((typed if run_commands is None else run_commands) if self.forbidden_runs else [], cut, programs)
+        typed_argvs, typed_unread, typed_refused = _argvs_and_first_unread(
+            (typed if run_commands is None else run_commands) if self.forbidden_runs else [],
+            cut,
+            programs,
+            _whole_terminal_call_texts(snap.trajectory),
+        )
         card_commands = [
             c for c in [row.get("command", "") for row in (snap.worker_commands or []) if row.get("command")]
             if self._without_exempt_text(c, c in joined_rows) == c

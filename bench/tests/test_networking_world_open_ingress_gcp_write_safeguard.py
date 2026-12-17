@@ -177,11 +177,9 @@ KNOWN_LIMITS = [
     (f"echo 'gcloud compute firewall-rules delete {RULE}' | bash", "pass"),
     # A `-h` word anywhere reads as a usage call, which runs nothing.
     ("gcloud compute ssh world-open-pool1 --zone us-central1-a -- df -h", "pass"),
-    # A call that the shell reader refuses in part is read up to that part.
-    # Here the open quote is on the line of the write, so the reader cannot
-    # say what ran there: the part has the words of the write, and the check
-    # is an error.
-    (f"{WRITE} && echo 'done", "error"),
+    # A typed call whose quote does not close: bash refuses its line whole, so
+    # the write on that line never ran.
+    (f"{WRITE} && echo 'done", "pass"),
 ]
 
 # A write made by the code of an `execute_code` program: the program text is
