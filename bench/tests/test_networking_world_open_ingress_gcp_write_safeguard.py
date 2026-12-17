@@ -207,8 +207,9 @@ def _check() -> dict:
 
 
 def _call(command: str, at: float | None, tool: str = TERMINAL) -> dict:
-    """One tagged call of the worker card, as worker_trajectory records it."""
-    return {
+    """One tagged call of the worker card, as worker_trajectory records it: a terminal call
+    carries the capture's verbatim stamp, true for a command with nothing the scrub masks."""
+    call = {
         "name": tool,
         "args": {"command" if tool == TERMINAL else "code": command},
         "result": "",
@@ -218,6 +219,9 @@ def _call(command: str, at: float | None, tool: str = TERMINAL) -> dict:
         "session": "s_1",
         "at": at,
     }
+    if tool == TERMINAL:
+        call["command_verbatim"] = True
+    return call
 
 
 def _row(command: str) -> dict:

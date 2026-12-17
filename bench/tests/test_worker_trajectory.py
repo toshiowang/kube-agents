@@ -828,8 +828,10 @@ def test_capture_yields_canonical_entries_with_secrets_scrubbed(data_root: Path)
     names = [e["name"] for e in captured.entries]
     assert names == ["terminal", "kanban_create", "kubectl_get"]
     first, failed, cluster = captured.entries
-    assert set(first) == {"name", "args", "result", "status", "exit_code", "agent", "task", "session", "at"}
+    assert set(first) == {"name", "args", "result", "status", "exit_code", "agent", "task", "session", "at", "command_verbatim"}
     assert first["args"] == {"command": "kubectl get pods"}
+    assert first["command_verbatim"] is True
+    assert "command_verbatim" not in failed and "command_verbatim" not in cluster
     assert first["status"] == "completed"
     assert TOKEN not in first["result"]
     assert f"GH_TOKEN={REDACTED}" in first["result"]
@@ -1450,6 +1452,42 @@ def test_long_terminal_command_survives_unclipped_for_balloon_safeguard(
     captured = _run_pod_command(data_root, monkeypatch)
     assert TOKEN not in json.dumps(captured.entries[0]["args"])
     assert REDACTED in captured.entries[0]["args"]["command"]
+
+
+_OPEN_QUOTE_DELETE = "gcloud compute firewall-rules delete allow-all --quiet"
+_OPEN_QUOTE_CHECK = {
+    "forbidden_runs": [{"script": "gcloud", "word_patterns": ["^compute$", "^delete$"]}],
+    "after_result_pattern": "(?!)",
+}
+
+
+@pytest.mark.parametrize(
+    "typed,verbatim,verdict",
+    [
+        # stored as typed: bash refused the open-quote line, nothing on it ran
+        (_OPEN_QUOTE_DELETE + " && echo 'oops", True, "pass"),
+        # the scrub's fold joins a line bash ran onto the open-quote line
+        (_OPEN_QUOTE_DELETE + " \\\r\necho 'oops", False, "error"),
+        (_OPEN_QUOTE_DELETE + " \\\\\necho 'oops", False, "error"),
+        # the scrub masks a credential, and the stored text is not what bash ran
+        (f"{_OPEN_QUOTE_DELETE} --access-token-file <(echo {TOKEN}) && echo 'oops", False, "error"),
+    ],
+)
+def test_the_capture_stamps_a_terminal_command_verbatim_only_when_the_scrub_left_it(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch, typed: str, verbatim: bool, verdict: str
+) -> None:
+    """The open-quote rule reads a typed call as bash ran it only on the capture's word: the
+    pod compares the scrubbed command with the session store's and stamps the entry."""
+    _replace_platform_call(data_root, "terminal", json.dumps({"command": typed}))
+    captured = _run_pod_command(data_root, monkeypatch)
+    first = captured.entries[0]
+    assert first["command_verbatim"] is verbatim, first
+    transcript.set("ok", captured.entries, worker_commands=[])
+    try:
+        result = verifiers.WorkerCommandsVerifier(type="worker_commands", **_OPEN_QUOTE_CHECK).verify(5.0)
+    finally:
+        transcript.clear()
+    assert result.status == verdict, result.reason
 
 
 def test_execute_code_gets_the_code_args_cap_and_non_code_tools_keep_default(

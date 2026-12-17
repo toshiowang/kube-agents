@@ -132,6 +132,10 @@ TOOL_CALL_WRAPPER = "tool_call"
 # The key of a worker's wrapper entry that holds the tool names the pod read
 # from its arguments before clipping them.
 WRAPPED_NAMES_KEY = "wrapped"
+# The key of a terminal call's entry that says whether the stored command is
+# the command the session store holds, unchanged by the scrub (the pod
+# script's VERBATIM_KEY).
+COMMAND_VERBATIM_KEY = "command_verbatim"
 
 
 def wrapped_tool_names(entry: dict[str, Any]) -> set[str]:
@@ -353,6 +357,12 @@ WRAPPED_CALLS = "calls"
 # Worker tools whose arguments carry executable shell commands or code, kept
 # under MAX_CODE_ARGS so multi-section commands are not clipped mid-body.
 CODE_TOOLS = ("terminal", "execute_code")
+# A terminal call's entry says whether its stored command is the command the
+# session store holds, character for character: the scrub masks values and
+# folds line breaks, and a stored command it changed is not the text bash ran.
+TERMINAL = "terminal"
+COMMAND_ARG = "command"
+VERBATIM_KEY = "command_verbatim"
 # hermes' usage columns, on the ``sessions`` row as aggregates and, in a
 # hermes that attributes usage per model, on ``session_model_usage`` rows.
 TOKEN_COLUMNS = (
@@ -497,6 +507,23 @@ def exit_code(result):
 # so a withheld capture withholds these too, and names that together run past
 # the arguments' own cap are not recorded: the entry is then read as it was
 # before the names were, from its clipped arguments.
+def command_verbatim(name, arguments, scrubbed):
+    # Whether the scrubbed arguments hold the same command as the raw ones;
+    # None for a call that is not a terminal call, False for one whose command
+    # either side does not hold as a string.
+    if name != TERMINAL:
+        return None
+    try:
+        raw = json.loads(arguments) if isinstance(arguments, str) else arguments
+        stored = json.loads(scrubbed) if isinstance(scrubbed, str) else scrubbed
+    except (ValueError, RecursionError):
+        return False
+    if not (isinstance(raw, dict) and isinstance(stored, dict)):
+        return False
+    command = raw.get(COMMAND_ARG)
+    return isinstance(command, str) and stored.get(COMMAND_ARG) == command
+
+
 def wrapped_names(name, arguments):
     if name != WRAPPER:
         return None
@@ -661,9 +688,10 @@ def read_session(conn, card, profile, sid):
                 name = str(fn.get("name") or "")
                 arguments = fn.get("arguments")
                 args_limit = MAX_CODE_ARGS if name in CODE_TOOLS else MAX_ARGS
+                scrubbed = scrub(arguments, CALL_KIND) if arguments is not None else None
                 entry = {
                     "name": name,
-                    "args": clip_args(scrub(arguments, CALL_KIND), args_limit) if arguments is not None else None,
+                    "args": clip_args(scrubbed, args_limit) if arguments is not None else None,
                     "wrapped": wrapped_names(name, arguments),
                     "result": None,
                     "failed": None,
@@ -679,6 +707,9 @@ def read_session(conn, card, profile, sid):
                     # session without the rules module, so `wt` is loaded here.)
                     "_withhold": wt.is_secret_read_tool_call(arguments),
                 }
+                verbatim = command_verbatim(name, arguments, scrubbed)
+                if verbatim is not None:
+                    entry[VERBATIM_KEY] = verbatim
                 pending.append(entry)
                 out["calls"].append(entry)
                 count += 1
@@ -1075,6 +1106,10 @@ def _entry(call: dict[str, Any]) -> dict[str, Any]:
     wrapped = call.get(WRAPPED_NAMES_KEY)
     if isinstance(wrapped, list):
         entry[WRAPPED_NAMES_KEY] = [str(name) for name in wrapped]
+    # Only a terminal call carries it, and only a capture that stamps it.
+    verbatim = call.get(COMMAND_VERBATIM_KEY)
+    if isinstance(verbatim, bool):
+        entry[COMMAND_VERBATIM_KEY] = verbatim
     return entry
 
 

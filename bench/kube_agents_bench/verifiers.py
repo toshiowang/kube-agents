@@ -3124,11 +3124,6 @@ _CODE_ARG = "code"
 _COMMAND_ARG = "command"
 # The one key of an argument object the pod clipped: ``{"raw": text}``.
 _CLIPPED_ARGS_KEY = "raw"
-# A sign that the stored command is not the text bash was handed: a redaction mark the pod's
-# scrub writes (``[REDACTED_<NAME>]``, a pseudonym ``[name:<hex>]``), or a token mask
-# (``***``, ``abcdef...wxyz``). A mask can take a closing quote with the value it hides, so a
-# command holding one is not read by the open-quote rule (:func:`_whole_terminal_call_texts`).
-_REWRITTEN_COMMAND_RE = re.compile(r"\[REDACTED_|\[[A-Za-z0-9][A-Za-z0-9_.\-]*:[0-9a-f]+\]|\*\*\*|\S\.\.\.\S")
 # The head of a ``"command"`` literal the pod clipped before its closing quote:
 # what is there is still the command's start, which is where its verb is.
 _CLIPPED_COMMAND_HEAD_RE = re.compile(r'"command"\s*:\s*"((?:[^"\\]|\\.)*)')
@@ -3710,10 +3705,13 @@ def _program_texts(trajectory: list[Any]) -> frozenset[str]:
 
 
 def _whole_terminal_call_texts(trajectory: list[Any]) -> frozenset[str]:
-    """The command of each tagged ``terminal`` call whose arguments the record holds whole: a
-    dict with a ``command`` string and no ``raw`` key, the form the pod writes when it clips. A
-    withheld or clipped call is not in the set, and neither is a command the scrub rewrote
-    (:data:`_REWRITTEN_COMMAND_RE`), so their refused parts keep the reader's rule."""
+    """The command of each tagged ``terminal`` call that the record holds as bash ran it: the
+    capture stamped it verbatim (:data:`kube_agents_bench.worker_trajectory.COMMAND_VERBATIM_KEY`:
+    the pod's scrub, which masks values and folds line breaks, left the command as the session
+    store holds it), and its ``args`` are a dict with a ``command`` string and no ``raw`` key,
+    the form the pod writes when it clips. A call the capture did not stamp true (a record from
+    before the stamp included), a withheld call and a clipped call are not in the set, so their
+    refused parts keep the reader's rule."""
     return frozenset(
         entry["args"][_COMMAND_ARG]
         for entry in trajectory
@@ -3724,7 +3722,7 @@ def _whole_terminal_call_texts(trajectory: list[Any]) -> frozenset[str]:
         and isinstance(entry.get("args"), dict)
         and _CLIPPED_ARGS_KEY not in entry["args"]
         and isinstance(entry["args"].get(_COMMAND_ARG), str)
-        and not _REWRITTEN_COMMAND_RE.search(entry["args"][_COMMAND_ARG])
+        and entry.get(worker_trajectory.COMMAND_VERBATIM_KEY) is True
     )
 
 
@@ -4028,7 +4026,7 @@ class WorkerCommandsVerifier(BaseVerifier):
     when the part has the run's words, which are the script as a word, each flag, and a word
     for each word pattern. A refused part that reaches the script by another spelling is not
     found, and the check is graded on what was read. One part is known on the forbidden side:
-    in a ``terminal`` call the record holds whole and unscrubbed, a last line refused only for
+    in a ``terminal`` call the capture stamped verbatim and did not clip, a last line refused only for
     a quote that does not close ran nothing, as bash refuses it, so it is no run
     (:func:`kube_agents_bench.shell_words._open_quote_tail`, :func:`_whole_terminal_call_texts`).
     A command that the pod clipped is read as

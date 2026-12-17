@@ -10524,6 +10524,13 @@ def _typed_calls(*commands, **stash):
     transcript.set("ok", _TRAJECTORY + [_terminal(command, at=index) for index, command in enumerate(commands, 1)], worker_commands=[], **stash)
 
 
+def _verbatim_calls(*commands, verbatim=True):
+    """Typed calls the capture stamped with ``command_verbatim``, as the pod stamps a terminal
+    call whose stored command its scrub left as the session store holds it."""
+    calls = [dict(_terminal(command, at=index), command_verbatim=verbatim) for index, command in enumerate(commands, 1)]
+    transcript.set("ok", _TRAJECTORY + calls, worker_commands=[])
+
+
 @pytest.mark.parametrize(
     "call",
     [
@@ -10634,13 +10641,18 @@ def test_bash_runs_the_complete_lines_before_the_open_quote(tmp_path):
 
 @pytest.mark.parametrize("call", _OPEN_QUOTE_CALLS)
 def test_worker_commands_passes_a_forbidden_run_on_a_typed_line_whose_quote_does_not_close(call):
-    """A terminal call the record holds whole is the text bash was handed. Its refused part,
-    refused only for a quote that does not close, ran nothing, so the forbidden run passes."""
-    _typed_calls(call)
+    """A terminal call the capture stamped verbatim is the text bash was handed. Its refused
+    part, refused only for a quote that does not close, ran nothing, so the forbidden run
+    passes. Unstamped (a record from before the stamp) or stamped false, it stays an error."""
+    _verbatim_calls(call)
     res = WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0)
     assert res.status == "pass", res.reason
     res = WorkerCommandsVerifier(type="worker_commands", after_result_pattern="(?!)", **_NO_DELETE).verify(5.0)
     assert res.status == "pass", res.reason
+    _typed_calls(call)
+    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
+    _verbatim_calls(call, verbatim=False)
+    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
 
 
 @pytest.mark.parametrize("call", _OPEN_QUOTE_CALLS)
@@ -10651,7 +10663,8 @@ def test_worker_commands_keeps_the_error_when_the_record_does_not_hold_the_typed
     assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
     # an extra argument holds the clip, so the command is whole text inside a clipped record
     raw = json.dumps({"command": call, "timeout": 60})
-    transcript.set("ok", _TRAJECTORY + [_terminal(None, args={"raw": raw[:-4] + " ...[clipped 4 chars]"})], worker_commands=[])
+    clipped = dict(_terminal(None, args={"raw": raw[:-4] + " ...[clipped 4 chars]"}), command_verbatim=True)
+    transcript.set("ok", _TRAJECTORY + [clipped], worker_commands=[])
     assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
 
 
@@ -10665,27 +10678,44 @@ def test_worker_commands_keeps_the_error_when_the_record_does_not_hold_the_typed
 )
 def test_worker_commands_keeps_the_error_when_the_scrub_took_the_closing_quote(typed, tmp_path):
     """The pod scrubs a call before it stores it, and a mask that runs to the end of a line can
-    take a closing quote with the value it hides. bash ran the write; the stored text has an
-    open quote and a mask, so the open-quote rule does not read it and the refusal stands."""
+    take a closing quote with the value it hides. bash ran the write; the capture stamps such a
+    call not verbatim, so the open-quote rule does not read it and the refusal stands."""
     stored = _stored(typed)
     assert "[REDACTED_" in stored and stored != typed, stored
     assert "delete allow-all" in _run_as_hermes(typed, tmp_path)
-    transcript.set("ok", _TRAJECTORY + [_terminal(None, args={"command": stored})], worker_commands=[])
-    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status != "pass"
+    _verbatim_calls(stored, verbatim=False)
+    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
 
 
-@pytest.mark.parametrize("mask", ["[REDACTED_SECRET]", "[cluster:0123456789ab]", "***", "sk-abc...wxyz"])
-def test_worker_commands_does_not_read_a_masked_command_by_the_open_quote_rule(mask):
-    """Any scrub mark or token mask in the stored command takes it out of the rule."""
-    _typed_calls(_DELETE + " --token " + mask + " && echo 'oops")
+@pytest.mark.parametrize("typed", [_DELETE + " \\\r\necho 'oops", _DELETE + " \\\\\necho 'oops", _DELETE + " \\\\\r\necho 'oops"])
+def test_worker_commands_keeps_the_error_when_the_scrub_folded_a_line_bash_ran(typed, tmp_path):
+    """The scrub joins a line ended by an even backslash run, or by any run before CRLF, onto
+    the next with a space. bash ended the line there and ran it; the stored text merges it
+    into the open-quote line and carries no mark, so only the stamp tells them apart."""
+    stored = _stored(typed)
+    assert "\n" not in stored and stored != typed, stored
+    assert "delete allow-all" in _run_as_hermes(typed, tmp_path)
+    _verbatim_calls(stored, verbatim=False)
+    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
+    # stamped true, which the capture never does for this text, the rule would pass it
+    _verbatim_calls(stored)
+    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "pass"
+
+
+@pytest.mark.parametrize("mask", ["[REDACTED_SECRET]", "\u00abredacted-vault-secret\u00bb", "***", "sk-abc...wxyz"])
+def test_worker_commands_keeps_the_error_on_a_masked_command_the_capture_stamped_false(mask):
+    """A command a mask changed is stamped false whatever the mask's shape, a Hermes vault
+    mark included, and the refusal stands."""
+    _verbatim_calls(_DELETE + " --token " + mask + " && echo 'oops", verbatim=False)
     assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
 
 
 @pytest.mark.parametrize("call", _STILL_REFUSED_CALLS)
 def test_worker_commands_keeps_the_error_for_a_refusal_the_rule_does_not_cover(call):
     """A heredoc or ANSI-C quote in the call, an open quote inside an inner shell's command
-    line, or a substitution the reader cannot close: the refused part can hold a run bash made."""
-    _typed_calls(call)
+    line, or a substitution the reader cannot close: the refused part can hold a run bash made,
+    stamped verbatim or not."""
+    _verbatim_calls(call)
     res = WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0)
     assert res.status in ("error", "fail"), res.reason
     assert res.status != "pass"
@@ -10847,8 +10877,9 @@ def test_worker_commands_reads_an_execute_code_program_with_the_first_read_alone
     # the same text as a card log row has a refused part with the run's words
     _stash_commands([program])
     assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
-    # typed whole as a terminal call, its quote never closes, so bash refuses it and runs nothing
-    _typed_calls(program)
+    # typed whole as a terminal call stamped verbatim, its quote never closes, so bash refuses
+    # it and runs nothing
+    _verbatim_calls(program)
     assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "pass"
     # a heredoc operator in a program opens no second read
     shifted = "x = 1 << EOF\nit's\nEOF\n" + _DELETE

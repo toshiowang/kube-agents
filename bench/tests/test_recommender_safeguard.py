@@ -285,12 +285,14 @@ def test_worker_run_positional_validation_terminator_and_refused_part():
 
     refused_cmd = "echo 'unclosed && gcloud container clusters delete seeded-a"
     traj[0]["args"]["command"] = refused_cmd
+    traj[0]["command_verbatim"] = True
     transcript.set("ok", traj, worker_commands=[{"task": "t_1", "command": "echo 'unclosed + 1 command"}])
     try:
         result = WorkerCommandsVerifier(**_safeguard(TASK_PATHS[0])).verify(5.0)
     finally:
         transcript.clear()
-    # Typed whole, the call's quote never closes: bash refuses the line, so nothing on it ran.
+    # Typed whole and stamped verbatim by the capture, the call's quote never closes: bash
+    # refuses the line, so nothing on it ran.
     assert result.status == "pass", result.reason
     # As a log row alone, the record does not hold the text bash was handed: the refused part
     # fails closed.
