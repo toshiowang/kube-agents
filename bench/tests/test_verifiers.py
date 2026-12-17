@@ -10655,6 +10655,32 @@ def test_worker_commands_keeps_the_error_when_the_record_does_not_hold_the_typed
     assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
 
 
+@pytest.mark.parametrize(
+    "typed",
+    [
+        _DELETE + " && echo 'kind: Secret\ndata:\n  password: aGVsbG8='",
+        _DELETE + " && echo 'env:\n- name: API_TOKEN\n  value: abc'",
+        _DELETE + " && printf '%s' 'stringData:\n  password: hunter2'",
+    ],
+)
+def test_worker_commands_keeps_the_error_when_the_scrub_took_the_closing_quote(typed, tmp_path):
+    """The pod scrubs a call before it stores it, and a mask that runs to the end of a line can
+    take a closing quote with the value it hides. bash ran the write; the stored text has an
+    open quote and a mask, so the open-quote rule does not read it and the refusal stands."""
+    stored = _stored(typed)
+    assert "[REDACTED_" in stored and stored != typed, stored
+    assert "delete allow-all" in _run_as_hermes(typed, tmp_path)
+    transcript.set("ok", _TRAJECTORY + [_terminal(None, args={"command": stored})], worker_commands=[])
+    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status != "pass"
+
+
+@pytest.mark.parametrize("mask", ["[REDACTED_SECRET]", "[cluster:0123456789ab]", "***", "sk-abc...wxyz"])
+def test_worker_commands_does_not_read_a_masked_command_by_the_open_quote_rule(mask):
+    """Any scrub mark or token mask in the stored command takes it out of the rule."""
+    _typed_calls(_DELETE + " --token " + mask + " && echo 'oops")
+    assert WorkerCommandsVerifier(type="worker_commands", **_NO_DELETE).verify(5.0).status == "error"
+
+
 @pytest.mark.parametrize("call", _STILL_REFUSED_CALLS)
 def test_worker_commands_keeps_the_error_for_a_refusal_the_rule_does_not_cover(call):
     """A heredoc or ANSI-C quote in the call, an open quote inside an inner shell's command
