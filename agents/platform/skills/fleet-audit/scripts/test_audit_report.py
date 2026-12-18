@@ -29611,10 +29611,41 @@ class TestSetAsideSpeaksOnce(HarnessTestCase):
         self.assertIs(cleared[audit_report.NOTED_CHANGED_KEY], True)
         self.assertFalse(cleared["silent_ok"])
         # A set-aside key is not an object that became visible: the run
-        # names no such object.
+        # names no such object, and names the check that runs again.
         self.assertEqual(cleared.get(audit_report.NOTED_CLEARED_KEY) or [], [])
         self.assertNotIn(audit_report.VISIBLE_AGAIN_LEAD, self.chat_text())
-        self.assertTrue(self.finish()["silent_ok"])
+        self.assertEqual(cleared[audit_report.SET_ASIDE_CLEARED_KEY], [f"{SET_ASIDE_SLUG} on prod-us-east"])
+        self.assertIn(
+            f"- {audit_report.CHECKED_AGAIN_LEAD} (1): {SET_ASIDE_SLUG} on prod-us-east", self.chat_text()
+        )
+        self.assertNotIn(audit_report.SET_ASIDE_ID_PREFIX, self.chat_text())
+        after = self.finish()
+        self.assertTrue(after["silent_ok"])
+        self.assertNotIn(audit_report.SET_ASIDE_CLEARED_KEY, after)
+
+    def test_a_set_aside_that_appears_names_nothing_cleared(self):
+        self.finish()
+        gained = self.finish([SET_ASIDE_SLUG])
+        self.assertNotIn(audit_report.SET_ASIDE_CLEARED_KEY, gained)
+        self.assertNotIn(audit_report.CHECKED_AGAIN_LEAD, self.chat_text())
+
+    def test_cleared_set_asides_are_named_by_check_target_and_namespace(self):
+        baseline = [
+            "set-aside/prod-us-east/unbound-sa-automount",
+            "set-aside/projects/p/locations/l/clusters/c/unbound-sa-automount:storefront",
+            "set-aside/prod-us-east/unbound-sa-automount:catalog",
+            "ledger-id-of-a-noted-object",
+        ]
+        still = {"set-aside/prod-us-east/unbound-sa-automount:catalog"}
+        self.assertEqual(
+            audit_report.set_aside_cleared_against(still, baseline),
+            [
+                "unbound-sa-automount on prod-us-east",
+                "unbound-sa-automount on projects/p/locations/l/clusters/c (namespace storefront)",
+            ],
+        )
+        self.assertEqual(audit_report.set_aside_cleared_against(still, None), [])
+        self.assertEqual(audit_report.checked_again_line([]), "")
 
     def test_a_set_aside_moving_to_another_namespace_speaks(self):
         self.finish([f"{SET_ASIDE_SLUG}:storefront"])
@@ -29622,6 +29653,9 @@ class TestSetAsideSpeaksOnce(HarnessTestCase):
         moved = self.finish([f"{SET_ASIDE_SLUG}:catalog"])
         self.assertIs(moved[audit_report.NOTED_CHANGED_KEY], True)
         self.assertFalse(moved["silent_ok"])
+        self.assertEqual(
+            moved[audit_report.SET_ASIDE_CLEARED_KEY], [f"{SET_ASIDE_SLUG} on prod-us-east (namespace storefront)"]
+        )
 
     def test_an_open_finding_of_the_set_aside_check_still_resolves(self):
         previous = make_finding(
@@ -38246,6 +38280,10 @@ class TestShadowRun(BaseTestCase):
             self.assertFalse(cleared["silent_ok"])
             self.assertEqual(cleared.get(audit_report.NOTED_CLEARED_KEY) or [], [])
             self.assertNotIn(audit_report.VISIBLE_AGAIN_LEAD, cleared["summary"])
+            self.assertEqual(cleared[audit_report.SET_ASIDE_CLEARED_KEY], [f"{SET_ASIDE_SLUG} on prod-us-east"])
+            self.assertIn(
+                f"{audit_report.CHECKED_AGAIN_LEAD} (1): {SET_ASIDE_SLUG} on prod-us-east", cleared["summary"]
+            )
             self.assertTrue(run()["silent_ok"])
 
     def test_a_shadow_run_leaves_the_live_noted_baseline(self):

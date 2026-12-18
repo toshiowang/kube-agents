@@ -2136,6 +2136,20 @@ SET_ASIDE_KEY = "set_aside"
 # (`FINDING_ID_RE`) never contains the separator, so the two cannot collide.
 SET_ASIDE_ID_PREFIX = "set-aside/"
 SET_ASIDE_ID_SEPARATOR = "/"
+# Inside a set-aside key, between the check and the namespace of a
+# per-namespace set-aside (`collect.py` `_SET_ASIDE_SCOPE_SEPARATOR`).
+SET_ASIDE_SCOPE_SEPARATOR = ":"
+# On the JSON line of a scheduled run whose speak-once set changed, when
+# set-aside keys left the set since the last scheduled run: one readable
+# entry per key (`set_aside_cleared_against`). The chat report and the
+# no-forge and store-ledger summaries name them under `CHECKED_AGAIN_LEAD`,
+# so a run that speaks only because a set-aside cleared says which check
+# runs again and where. Apart from `noted_cleared`: a set-aside key names a
+# check, not an object, and the channel reads no key spelling.
+SET_ASIDE_CLEARED_KEY = "set_aside_cleared"
+CHECKED_AGAIN_LEAD = "Checked again, no longer set aside"
+SET_ASIDE_CLEARED_ON_TARGET = "{check} on {target}"
+SET_ASIDE_CLEARED_IN_NAMESPACE = "{check} on {target} (namespace {namespace})"
 # The key a held entry carries when it is held because a note names its
 # object, not because the collector still flags it (`collector_held_entries`).
 NOTED_HELD_KEY = "noted"
@@ -5642,6 +5656,22 @@ def envelope_chat_report(text: str, silent: bool) -> dict:
     }
 
 
+def checked_again_line(entries: Iterable[object]) -> str:
+    """The line that names the set-asides that cleared (`SET_ASIDE_CLEARED_KEY`),
+    or "" for none: the notes list names only what is still set aside, so the
+    run that speaks for a clear says which check runs again and where. Capped
+    like every rendered notes list (`_capped_notes`)."""
+    cleared = [" ".join(str(entry).split()) for entry in entries]
+    if not cleared:
+        return ""
+    shown, left = _capped_notes(cleared)
+    return (
+        f"{CHECKED_AGAIN_LEAD} ({len(cleared)}): "
+        + ", ".join(shown)
+        + (f", {MORE_NOTES_ROW.format(more=left)}" if left else "")
+    )
+
+
 def render_chat_report(
     audit_id: str,
     payload: dict,
@@ -5734,6 +5764,9 @@ def render_chat_report(
             + ", ".join(shown_cleared)
             + (f", {MORE_NOTES_ROW.format(more=left_cleared)}" if left_cleared else "")
         )
+    checked_again = checked_again_line(payload.get(SET_ASIDE_CLEARED_KEY) or [])
+    if checked_again:
+        lines.append(f"- {checked_again}")
     # The targets' notes, before the ledger line, which stays last for the
     # Slack headline. A `[SILENT]` run posts no report, so its notes stay in
     # the store — and a run whose noted set changed is not silent
@@ -11065,11 +11098,29 @@ def noted_cleared_ids(noted: set[str], memory: dict | None) -> list[str]:
 
 def noted_cleared_against(noted: set[str], baseline: list[str] | None) -> list[str]:
     """`noted_cleared_ids` against a baseline list already in hand. A cleared
-    set-aside key (`set_aside_ids`) names no object, so it is left out: the
-    run speaks for it, and no object is called visible again."""
+    set-aside key (`set_aside_ids`) names no object, so it is left out here
+    and no object is called visible again: `set_aside_cleared_against` names
+    it."""
     return sorted(
         fid for fid in set(baseline or []) - set(noted) if not fid.startswith(SET_ASIDE_ID_PREFIX)
     )
+
+
+def set_aside_cleared_against(speak_once: set[str], baseline: list[str] | None) -> list[str]:
+    """The set-aside keys that left the speak-once set since the baseline,
+    one readable entry each (`SET_ASIDE_CLEARED_KEY`): the check, the target,
+    and the namespace of a per-namespace key. A target's name may hold the id
+    separator; a key (a check slug, a namespace) never does, so the key is
+    what follows the last one."""
+    entries = []
+    for fid in set(baseline or []) - set(speak_once):
+        if not fid.startswith(SET_ASIDE_ID_PREFIX):
+            continue
+        target, _, key = fid[len(SET_ASIDE_ID_PREFIX) :].rpartition(SET_ASIDE_ID_SEPARATOR)
+        check, _, namespace = key.partition(SET_ASIDE_SCOPE_SEPARATOR)
+        template = SET_ASIDE_CLEARED_IN_NAMESPACE if namespace else SET_ASIDE_CLEARED_ON_TARGET
+        entries.append(template.format(check=check, target=target, namespace=namespace))
+    return sorted(entries)
 
 
 def first_stored_record(directory, trusted: Callable[[dict], bool]) -> dict | None:
@@ -25966,6 +26017,7 @@ def render_no_forge_summary(
     noun: str = DEFAULT_PROPOSAL_NOUN,
     noted: Iterable[str] = (),
     cleared: Iterable[str] = (),
+    set_aside_cleared: Iterable[str] = (),
 ) -> str:
     """The chat summary of a run with no ledger issue, which is the only report its operator gets.
 
@@ -25996,7 +26048,8 @@ def render_no_forge_summary(
     and it is the only place they reach the operator; capped
     (`_capped_notes`), so sixty long notes do not flood chat. `cleared` is
     the JSON line's `noted_cleared`: the objects visible again, which the
-    notes list cannot name.
+    notes list cannot name; `set_aside_cleared` is its `set_aside_cleared`,
+    the checks that run again.
     """
     findings = list(data.get("findings") or [])
     noted = set(noted)
@@ -26082,6 +26135,9 @@ def render_no_forge_summary(
             + ", ".join(shown_cleared)
             + (f", {MORE_NOTES_ROW.format(more=left_cleared)}" if left_cleared else "")
         )
+    checked_again = checked_again_line(set_aside_cleared)
+    if checked_again:
+        lines.append(checked_again)
     notes = scope_notes(data)
     if notes:
         shown_notes, left_notes = _capped_notes(notes)
@@ -26268,6 +26324,9 @@ def _finish_without_forge(
     speak_once = speak_once_ids(manifest)
     noted_moved = noted_set_changed(speak_once, record)
     noted_cleared = noted_cleared_ids(speak_once, record) if noted_moved else []
+    set_aside_cleared = (
+        set_aside_cleared_against(speak_once, scheduled_noted_baseline(record)) if noted_moved else []
+    )
     # An id that left under a gap is not resolved. An id that an on-demand
     # run with full coverage resolved is resolved, also when this run has a gap.
     since_scheduled = since_last_scheduled(
@@ -26326,6 +26385,7 @@ def _finish_without_forge(
         **since_scheduled,
         **({NOTED_CHANGED_KEY: True} if scheduled and noted_moved else {}),
         **({NOTED_CLEARED_KEY: noted_cleared} if scheduled and noted_cleared else {}),
+        **({SET_ASIDE_CLEARED_KEY: set_aside_cleared} if scheduled and set_aside_cleared else {}),
         **timers(),
     }
     apply_earlier_finish(payload, earlier)
@@ -26381,6 +26441,7 @@ def _finish_without_forge(
             # and an object that is visible again is named.
             noted=noted,
             cleared=payload.get(NOTED_CLEARED_KEY) or [],
+            set_aside_cleared=payload.get(SET_ASIDE_CLEARED_KEY) or [],
         )
     # A diverted run wrote nothing to the ledger, so when its write fails the
     # stored record of the last published run is still correct.
@@ -26406,6 +26467,7 @@ def _finish_without_forge(
             # again is named.
             noted=noted,
             cleared=payload.get(NOTED_CLEARED_KEY) or [],
+            set_aside_cleared=payload.get(SET_ASIDE_CLEARED_KEY) or [],
         )
 
     # The envelope's report is read only once the store holds it, so it is
@@ -26876,6 +26938,11 @@ def _finish_store_ledger(
     speak_once = speak_once_ids(manifest)
     noted_moved = noted_set_changed(speak_once, scheduled_memory)
     noted_cleared = noted_cleared_ids(speak_once, scheduled_memory) if noted_moved else []
+    set_aside_cleared = (
+        set_aside_cleared_against(speak_once, scheduled_noted_baseline(scheduled_memory))
+        if noted_moved
+        else []
+    )
     # As on the forge path, an id stays under `reported_under_gap` until a run
     # publishes it again or a run with full coverage does not find it.
     if gaps or stale_scheme:
@@ -27150,6 +27217,7 @@ def _finish_store_ledger(
         **since_scheduled,
         **({NOTED_CHANGED_KEY: True} if scheduled and noted_moved else {}),
         **({NOTED_CLEARED_KEY: noted_cleared} if scheduled and noted_cleared else {}),
+        **({SET_ASIDE_CLEARED_KEY: set_aside_cleared} if scheduled and set_aside_cleared else {}),
         **collector_payload(plan.uncorroborated),
         "findings": len(findings),
         "critical": severity_counts(findings)["critical"],
@@ -27214,6 +27282,7 @@ def _finish_store_ledger(
             noun=noun,
             noted=noted,
             cleared=payload.get(NOTED_CLEARED_KEY) or [],
+            set_aside_cleared=payload.get(SET_ASIDE_CLEARED_KEY) or [],
         )
 
     # The envelope's report is read only once the store holds it, so it is
@@ -28599,6 +28668,7 @@ def _finish(args: argparse.Namespace, audit_id: str) -> dict | None:
     speak_once = speak_once_ids(manifest)
     noted_moved = noted_set_changed_against(speak_once, noted_baseline)
     noted_cleared = noted_cleared_against(speak_once, noted_baseline) if noted_moved else []
+    set_aside_cleared = set_aside_cleared_against(speak_once, noted_baseline) if noted_moved else []
     # A gap holds `resolved` at 0, so a finding that the stored run listed
     # and this run does not publish would leave the ledger with nothing said.
     # Such a run speaks, also when its gaps did not change. Published means
@@ -29256,6 +29326,7 @@ def _finish(args: argparse.Namespace, audit_id: str) -> dict | None:
             # Only when the run speaks because the noted set changed.
             **({NOTED_CHANGED_KEY: True} if scheduled and noted_moved else {}),
             **({NOTED_CLEARED_KEY: noted_cleared} if scheduled and noted_cleared else {}),
+            **({SET_ASIDE_CLEARED_KEY: set_aside_cleared} if scheduled and set_aside_cleared else {}),
             # No findings, so no sweep and nothing for it to pass over.
             **collector_payload([]),
             **timer_payload(),
@@ -29904,6 +29975,7 @@ def _finish(args: argparse.Namespace, audit_id: str) -> dict | None:
         **since_scheduled,
         **({NOTED_CHANGED_KEY: True} if scheduled and noted_moved else {}),
         **({NOTED_CLEARED_KEY: noted_cleared} if scheduled and noted_cleared else {}),
+        **({SET_ASIDE_CLEARED_KEY: set_aside_cleared} if scheduled and set_aside_cleared else {}),
         **collector_payload(plan.uncorroborated),
         **timer_payload(),
     }

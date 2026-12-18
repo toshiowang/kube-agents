@@ -459,6 +459,9 @@ class ShadowReportStoredVerifier(_StoredReportVerifier):
         # `report_query.py` lists no target notes, so the phrases could never be met.
         if self.required_note_phrases:
             raise ValueError("required_note_phrases is read by audit_report_stored only")
+        # Nor the envelope's chat report: a shadow run's report is kept, never posted.
+        if self.required_report_phrases:
+            raise ValueError("required_report_phrases is read by audit_report_stored only")
         return self
 
     def _stream(self) -> str:

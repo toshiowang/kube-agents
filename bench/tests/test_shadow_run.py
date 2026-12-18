@@ -1550,3 +1550,12 @@ def test_note_phrases_are_refused_at_load():
             type="shadow_report_stored", audit=AUDIT, stream=f"{AUDIT}-shadow",
             required_finding_phrases=["x"], required_note_phrases=["y"],
         )
+
+
+def test_report_phrases_are_refused_at_load():
+    """A shadow run's report is kept, never posted: no channel was given it."""
+    with pytest.raises(ValueError, match="required_report_phrases is read by audit_report_stored only"):
+        ShadowReportStoredVerifier(
+            type="shadow_report_stored", audit=AUDIT, stream=f"{AUDIT}-shadow",
+            required_finding_phrases=["x"], required_report_phrases=["y"],
+        )

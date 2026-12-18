@@ -270,6 +270,12 @@ _LISTED_FINDINGS_KEY = "findings"
 # reason, which `finish` copies from the manifest and never counts as a gap.
 _LISTED_TARGET_NOTES_KEY = "target_notes"
 _LISTED_MARK_ENVELOPES_KEY = "mark_envelopes"
+# The envelope key that holds the run's chat report, the words `finish` built
+# for the channel, with its text and quiet verdict (audit_report.py
+# ENVELOPE_REPORT_KEY): what `required_report_phrases` reads.
+_ENVELOPE_REPORT_KEY = "report"
+_ENVELOPE_REPORT_TEXT_KEY = "text"
+_ENVELOPE_REPORT_SILENT_KEY = "silent"
 # A literal IPv4 address or range, the thing a remediation command must not
 # carry where the SOP says the value is the owner's to give.
 _CIDR_LITERAL_RE = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?(?![\d.])")
@@ -11986,6 +11992,19 @@ def _note_phrases_missing(notes: Any, phrases: list[str]) -> str:
     return f"no one target's notes hold all of {phrases}"
 
 
+def _report_phrases_missing(report: Any, phrases: list[str]) -> str:
+    """Why the envelope's chat report does not give the channel every phrase of ``phrases``, or "" when it does."""
+    if not phrases:
+        return ""
+    if not isinstance(report, dict):
+        return f"it carries no chat report, so none holds {phrases}"
+    if report.get(_ENVELOPE_REPORT_SILENT_KEY) is not False:
+        return "its chat report is marked silent, so the channel was not given it"
+    text = str(report.get(_ENVELOPE_REPORT_TEXT_KEY) or "")
+    absent = [phrase for phrase in phrases if phrase not in text]
+    return f"its chat report does not hold {absent}" if absent else ""
+
+
 class _StoredReportVerifier(_OnboardingPollVerifier):
     """What ``audit_report_stored`` and ``shadow_report_stored`` share: one stream's store read and its grading.
 
@@ -12012,6 +12031,9 @@ class _StoredReportVerifier(_OnboardingPollVerifier):
     # Phrases one target's `notes` in the envelope's document must hold
     # together: what the collector held back for a lasting reason.
     required_note_phrases: list[str] = Field(default_factory=list)
+    # Phrases the envelope's chat report must hold, on a report not marked
+    # silent: the words `finish` built for the channel, not the worker's reply.
+    required_report_phrases: list[str] = Field(default_factory=list)
     # Top-level envelope keys and the value each must hold on this run's envelope.
     required_envelope: dict[str, Any] = Field(default_factory=dict)
     # A JSON file whose ``fired_at`` (ISO-8601, as the audit-chat-report,
@@ -12023,7 +12045,9 @@ class _StoredReportVerifier(_OnboardingPollVerifier):
     # the agent pod are two clocks.
     max_clock_skew_sec: float = Field(default=120.0, ge=0)
 
-    @field_validator("required_gap_phrases", "forbidden_gap_phrases", "required_note_phrases")
+    @field_validator(
+        "required_gap_phrases", "forbidden_gap_phrases", "required_note_phrases", "required_report_phrases"
+    )
     @classmethod
     def _gap_phrases_say_something(cls, value: list[str], info: ValidationInfo) -> list[str]:
         # An empty phrase is in every text: a required one would pass on any
@@ -12098,7 +12122,15 @@ class _StoredReportVerifier(_OnboardingPollVerifier):
         expected = {**self.required_envelope, **self._forced_envelope()}
         # The keys each reader keeps: the ones graded by value, and the gaps when phrases are asked of them.
         gaps_read = self.required_gap_phrases or self.forbidden_gap_phrases
-        keys = tuple(dict.fromkeys((*expected, *((_COVERAGE_GAPS_KEY,) if gaps_read else ()))))
+        keys = tuple(
+            dict.fromkeys(
+                (
+                    *expected,
+                    *((_COVERAGE_GAPS_KEY,) if gaps_read else ()),
+                    *((_ENVELOPE_REPORT_KEY,) if self.required_report_phrases else ()),
+                )
+            )
+        )
         envelopes: list[dict[str, Any]] = []
         read_any = False
         unread: list[str] = []
@@ -12183,6 +12215,7 @@ class _StoredReportVerifier(_OnboardingPollVerifier):
             ungapped = _gap_phrases_missing(envelope.get(_COVERAGE_GAPS_KEY), self.required_gap_phrases)
             gapped = _gap_phrases_present(envelope.get(_COVERAGE_GAPS_KEY), self.forbidden_gap_phrases)
             unnoted = _note_phrases_missing(envelope.get(_LISTED_TARGET_NOTES_KEY), self.required_note_phrases)
+            unsaid = _report_phrases_missing(envelope.get(_ENVELOPE_REPORT_KEY), self.required_report_phrases)
             if self.status is not None and envelope.get("status") != self.status:
                 failures.append(f"{envelope.get('repo')}: status {envelope.get('status')!r}, not {self.status!r}")
             elif wrong:
@@ -12205,6 +12238,8 @@ class _StoredReportVerifier(_OnboardingPollVerifier):
                 failures.append(f"{envelope.get('repo')}: {gapped}")
             elif unnoted:
                 failures.append(f"{envelope.get('repo')}: {unnoted}")
+            elif unsaid:
+                failures.append(f"{envelope.get('repo')}: {unsaid}")
             elif lacking := self._envelope_problem(envelope):
                 failures.append(f"{envelope.get('repo')}: {lacking}")
             else:

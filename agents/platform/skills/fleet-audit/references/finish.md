@@ -85,11 +85,13 @@ of the previous findings a clean close retired unread because their cluster was 
 list (see [The clean run](clean-run.md#the-clean-run)). On every status, the line also carries `notes` when a
 target has one: a list of `{target, note}`, each one a sentence from the collector about what a check
 read on that target but could not see. A note is not a coverage gap: `partial` does not count it.
-The set of noted objects speaks once: a scheduled run is not silent when its set of noted objects
-is different from the set of the last scheduled run — a new noted object, or one whose note
-cleared — and its line then carries `noted_changed: true`, with `noted_cleared`, the ids of the
-objects that left the set, when there are some: the notes list names only what is still noted, so
-this is how a reader hears that an object is visible again. When the set is the same, the notes do
+The set of noted objects and of checks a collector set aside (`set_aside` on a target's manifest
+entry) speaks once: a scheduled run is not silent when that set is different from the set of the
+last scheduled run — a new noted object or set-aside, or one that cleared — and its line then
+carries `noted_changed: true`, with `noted_cleared`, the ids of the objects that left the set, and
+`set_aside_cleared`, one entry per set-aside that cleared (the check, the target, and the namespace
+of a per-namespace one), when there are some: the notes list names only what is still noted or set
+aside, so this is how a reader hears that an object is visible again or a check runs again. When the set is the same, the notes do
 not stop `silent_ok`, so one long-lived noted object does not wake the channel each day. The
 comparison uses the objects' identities, not the note text. Beside `notes`, the line of the two
 forge statuses carries `report_notes`: the same entries as ready-made lines, one per noted target,

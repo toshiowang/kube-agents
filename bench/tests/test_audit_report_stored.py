@@ -584,7 +584,57 @@ def test_forbidden_gap_phrases_pass_when_no_entry_holds_them(root, gaps):
     assert result.status == "pass", result.reason
 
 
-@pytest.mark.parametrize("field", ["forbidden_gap_phrases", "required_note_phrases"])
+CHECKED_AGAIN = "Checked again, no longer set aside (1): unbound-sa-automount on host"
+
+
+def _report(text, silent=False):
+    return {"report": {"schema": 1, "text": text, "silent": silent}}
+
+
+def test_required_report_phrases_pass_on_the_chat_report_the_channel_was_given(root):
+    _store_with(root, _report(f"Audit: clean across 1 cluster.\n- {CHECKED_AGAIN}"), STARTED + timedelta(minutes=12))
+    result = _verify_envelope(root, required_report_phrases=["Checked again", "unbound-sa-automount on host"])
+    assert result.status == "pass", result.reason
+
+
+def test_a_report_phrase_the_chat_report_lacks_fails_naming_it(root):
+    _store_with(root, _report("Audit: clean across 1 cluster."), STARTED + timedelta(minutes=12))
+    result = _verify_envelope(root, required_report_phrases=["clean across", "Checked again"])
+    assert result.status == "fail"
+    assert "its chat report does not hold ['Checked again']" in result.reason
+
+
+@pytest.mark.parametrize("silent", [True, None, "false"])
+def test_a_chat_report_not_marked_spoken_fails_the_report_phrases(root, silent):
+    """The words are stored on a quiet run too; the channel was not given them."""
+    _store_with(root, _report(CHECKED_AGAIN, silent), STARTED + timedelta(minutes=12))
+    result = _verify_envelope(root, required_report_phrases=["Checked again"])
+    assert result.status == "fail"
+    assert "marked silent" in result.reason
+
+
+@pytest.mark.parametrize("extra", [{}, {"report": None}, {"report": CHECKED_AGAIN}])
+def test_an_envelope_without_a_chat_report_fails_the_report_phrases(root, extra):
+    _store_with(root, extra, STARTED + timedelta(minutes=12))
+    result = _verify_envelope(root, required_report_phrases=["Checked again"])
+    assert result.status == "fail"
+    assert "carries no chat report" in result.reason
+
+
+def test_a_report_phrase_in_a_note_alone_does_not_pass(root):
+    _store_with_scope(root, _scope(CHECKED_AGAIN), _report("Audit: clean across 1 cluster."))
+    result = _verify_envelope(root, required_report_phrases=["Checked again"])
+    assert result.status == "fail"
+
+
+def test_without_report_phrases_the_chat_report_is_not_read(root):
+    _store_with(root, _report(CHECKED_AGAIN, True), STARTED + timedelta(minutes=12))
+    result = _verify_envelope(root)
+    assert result.status == "pass", result.reason
+    assert "report" not in result.raw["stored"][0]
+
+
+@pytest.mark.parametrize("field", ["forbidden_gap_phrases", "required_note_phrases", "required_report_phrases"])
 def test_an_empty_note_or_forbidden_gap_phrase_is_refused_at_load(field):
     with pytest.raises(ValueError, match=f"{field} entries must not be empty"):
         AuditReportStoredVerifier(type="audit_report_stored", audit=AUDIT, **{field: [" "]})

@@ -144,10 +144,12 @@ A zero-finding run comes back `silent_ok: false` in each of these cases, and all
 - **A dropped collector candidate** — on a stream that passes `--manifest-file`, the collector
   flagged something the document did not carry. The check reads as having run and found nothing;
   the JSON line's `unpublished_candidates` says otherwise, and it must not arrive as silence.
-- **`noted_changed: true`** — the set of noted objects is not the set of the last scheduled run:
-  a check read a new object it could not see, or an object a note named is visible again. The
-  channel hears each change once, and when objects left the set, `noted_cleared` names them —
-  the notes list names only what is still noted, so relay that line too. When the set is the
+- **`noted_changed: true`** — the set of noted objects and set-aside checks is not the set of the
+  last scheduled run: a check read a new object it could not see, an object a note named is
+  visible again, or a check was set aside on a target or runs there again. The
+  channel hears each change once, and when objects left the set, `noted_cleared` names them,
+  and `set_aside_cleared` names each check that is no longer set aside — the notes list names
+  only what is still noted or set aside, so relay those lines too. When the set is the
   same, the notes do not stop `silent_ok`: one long-lived noted object does not wake the channel
   each day, and the notes stay on the JSON line and in the stored report ([`finish`](finish.md)).
 

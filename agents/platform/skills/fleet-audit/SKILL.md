@@ -150,7 +150,8 @@ Run every script by its full path. A kanban worker starts in its card's workspac
       when the run has no ledger line (`issue_url` is null), they are the last lines of the
       report. Each line names an object a check read but could not see; a report without them
       calls those objects clean. Relay a `noted_cleared` line the same way: those objects are
-      visible again.
+      visible again. Relay `set_aside_cleared` too: each entry names a check that is no longer
+      set aside and runs again on that target.
 
    An on-demand run is never silent. Zero findings, `HELD` and `silent_ok`: `references/clean-run.md`.
 
